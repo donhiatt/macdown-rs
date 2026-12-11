@@ -62,6 +62,7 @@ fn main() -> eframe::Result {
         "MacDown",
         options,
         Box::new(move |cc| {
+            editor::install_fonts(&cc.egui_ctx);
             let (tx, rx) = std::sync::mpsc::channel();
             if single {
                 let ctx = cc.egui_ctx.clone();

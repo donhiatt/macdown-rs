@@ -3,7 +3,7 @@
 //! application and theme colors.
 
 use eframe::egui::{
-    self, Color32, Context, Event, FontId, Id, Key, Stroke, TextFormat,
+    self, Color32, Context, Event, FontFamily, FontId, Id, Key, Stroke, TextFormat,
     text::{CCursor, CCursorRange, LayoutJob},
     text_edit::TextEditState,
 };
@@ -43,9 +43,29 @@ impl HighlightCache {
     }
 }
 
-/// Builds the styled layout. egui has no bold face for its monospace font, so
-/// `bold` is not rendered (theme colors and sizes still distinguish headings
-/// and strong text).
+const BOLD_FONT: &str = "Hack-Bold";
+
+/// The bold monospace family (egui's built-in monospace is Hack, which has no
+/// bold in egui's bundle, so Hack Bold ships in `resources/Fonts`).
+fn bold_family() -> FontFamily {
+    FontFamily::Name(BOLD_FONT.into())
+}
+
+/// Registers the bold face. Call once at startup.
+pub fn install_fonts(ctx: &Context) {
+    let Some(file) = crate::preview::Resources::get("Fonts/Hack-Bold.ttf") else { return };
+    let mut fonts = egui::FontDefinitions::default();
+    fonts
+        .font_data
+        .insert(BOLD_FONT.into(), std::sync::Arc::new(egui::FontData::from_owned(file.data.into_owned())));
+    // Fall back to the regular monospace for glyphs Hack Bold lacks.
+    let mut chain = vec![BOLD_FONT.to_owned()];
+    chain.extend(fonts.families.get(&FontFamily::Monospace).cloned().unwrap_or_default());
+    fonts.families.insert(bold_family(), chain);
+    ctx.set_fonts(fonts);
+}
+
+/// Builds the styled layout, using the bold face where the theme asks.
 pub fn layout_job(
     text: &str,
     segments: &[Segment],
@@ -53,8 +73,10 @@ pub fn layout_job(
     base_size: f32,
     line_spacing: f32,
     wrap_width: f32,
+    bold_available: bool,
 ) -> LayoutJob {
     let default_fg = theme.editor.foreground.map_or(Color32::PLACEHOLDER, color32);
+    let has_bold = bold_available;
     let mut job = LayoutJob::default();
     job.wrap.max_width = wrap_width;
     for seg in segments {
@@ -65,7 +87,7 @@ pub fn layout_job(
             &text[seg.range.clone()],
             0.0,
             TextFormat {
-                font_id: FontId::monospace(size),
+                font_id: FontId::new(size, if s.bold && has_bold { bold_family() } else { FontFamily::Monospace }),
                 // Extra leading between lines, like NSParagraphStyle's lineSpacing.
                 line_height: Some(size * 1.2 + line_spacing),
                 color,
@@ -291,11 +313,22 @@ mod tests {
         let (theme, _) = Theme::parse("editor\nforeground: cccccc\n\nH1\nfont-size: 24px\n");
         let text = "# Title\nbody\n";
         let segs = highlight::segments(text, &theme);
-        let job = layout_job(text, &segs, &theme, 14.0, 3.0, 500.0);
+        let job = layout_job(text, &segs, &theme, 14.0, 3.0, 500.0, true);
         assert_eq!(job.text, text);
         assert!(job.sections.iter().any(|s| s.format.font_id.size == 24.0));
         // Line spacing adds to every size's line height.
         assert!(job.sections.iter().all(|s| s.format.line_height.is_some_and(|h| h > s.format.font_id.size + 3.0)));
+    }
+
+    #[test]
+    fn strong_text_uses_the_bold_face() {
+        let (theme, _) = Theme::parse("STRONG\nfont-style: bold\n");
+        let text = "a **b** c";
+        let segs = highlight::segments(text, &theme);
+        let bold = |avail| layout_job(text, &segs, &theme, 14.0, 0.0, 500.0, avail);
+        let is_bold = |s: &egui::text::LayoutSection| s.format.font_id.family == bold_family();
+        assert!(bold(true).sections.iter().any(is_bold));
+        assert!(!bold(false).sections.iter().any(is_bold), "falls back when the face is missing");
     }
 
     #[test]

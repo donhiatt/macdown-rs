@@ -94,6 +94,8 @@ pub struct App {
     goto: Option<(usize, Option<usize>)>,
     catalog: Rc<Catalog>,
     highlight_themes: Vec<String>,
+    /// The bold face loaded (otherwise bold is just not rendered).
+    bold_available: bool,
     prefs_open: bool,
     prefs_tab: prefs_ui::Tab,
     /// Editor lines that map to preview headers/images (scroll sync).
@@ -186,6 +188,7 @@ impl App {
             goto: None,
             catalog: Rc::new(load_catalog()),
             highlight_themes: list_highlight_themes(),
+            bold_available: Resources::get("Fonts/Hack-Bold.ttf").is_some(),
             prefs_open: false,
             prefs_tab: prefs_ui::Tab::default(),
             anchors: Vec::new(),
@@ -737,6 +740,7 @@ impl eframe::App for App {
 
             let base_size = self.prefs.editor_base_font.size as f32;
             let line_spacing = self.prefs.editor_line_spacing as f32;
+            let bold_ok = self.bold_available;
             let vinset = self.prefs.editor_vertical_inset as f32;
             let mut hinset = self.prefs.editor_horizontal_inset as f32;
             if self.prefs.editor_width_limited {
@@ -749,7 +753,7 @@ impl eframe::App for App {
             let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap: f32| {
                 let text = buf.as_str();
                 let segs = cache.segments(text, theme, &theme_name);
-                ui.painter().layout_job(editor::layout_job(text, segs, theme, base_size, line_spacing, wrap))
+                ui.painter().layout_job(editor::layout_job(text, segs, theme, base_size, line_spacing, wrap, bold_ok))
             };
 
             let mut typed = false;
