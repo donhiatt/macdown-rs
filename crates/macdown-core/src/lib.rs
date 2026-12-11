@@ -5,12 +5,15 @@
 
 pub mod asset;
 pub mod color;
+pub mod edit;
 mod color_names;
 pub mod frontmatter;
+pub mod highlight;
 pub mod page;
 pub mod prefs;
 pub mod render;
 pub mod text;
+pub mod theme;
 pub mod util;
 
 pub use asset::{Asset, AssetKind, AssetOption, AssetSource};
