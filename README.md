@@ -6,6 +6,8 @@ macOS only) by Tzu-ping Chung, which in turn borrowed the idea from
 [Mou](http://mouapp.com). Same idea: type Markdown on the left, see the
 rendered page on the right.
 
+![MacDown-rs showing three documents in tabs, with the live preview](assets/screenshot.png)
+
 The editor and its UI are drawn with [egui](https://github.com/emilk/egui);
 the live preview is a system webview ([wry](https://github.com/tauri-apps/wry)),
 so MathJax, Mermaid, Graphviz and Prism keep working.
@@ -47,9 +49,13 @@ files from a terminal:
 - Export to HTML, copy HTML, print or save as PDF.
 - Preferences window with MacDown's settings; translations for 20 languages
   (partial coverage).
+- Tabs: files you open (File > Open, Open Recent, Finder, the command line)
+  become tabs in one window; reopening an open file switches to its tab.
+  *File > Open in New Window* opens one in its own window, and a preference
+  makes that the default. Cmd+T, Cmd+W and Ctrl+Tab work as in a browser.
 - Single instance: opening a file while the app runs hands it to that window.
 - Open Recent (last 10), and a save prompt before closing, quitting or
-  replacing a document with unsaved changes.
+  closing a tab with unsaved changes.
 
 ## Development
 
@@ -89,5 +95,5 @@ Chen Luo: Mou Fresh Air, Mou Fresh Air+, Mou Night, Mou Night+, Mou Paper,
 Mou Paper+, Tomorrow, Tomorrow Blue, Tomorrow+, Writer, Writer+, Clearness,
 Clearness Dark, GitHub, GitHub2.
 
-`assets/screenshot-original.png` is a screenshot of the original macOS MacDown,
-not of this port.
+`assets/screenshot.png` is MacDown-rs; `assets/screenshot-original.png` is a
+screenshot of the original macOS MacDown, not of this port.
