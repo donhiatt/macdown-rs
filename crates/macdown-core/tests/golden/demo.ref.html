@@ -1,0 +1,121 @@
+<h1 id="toc_0">Graph Visualization</h1>
+
+<p>Two graph visualization grammer are supported, mermaid and graphviz.
+To enable these features, options <code>Mermaid</code> and/or <code>Graphviz</code> in <code>MacDown</code> -&gt; <code>Perferences...</code> -&gt; <code>Rendering</code> should be checked.</p>
+
+<h1 id="toc_1">Mermaid</h1>
+
+<p><a href="https://github.com/knsv/mermaid">mermaid</a> has 3 diagram syntax.</p>
+
+<h2 id="toc_2">Flow Chart</h2>
+
+<div><pre><code class="language-mermaid">graph TD;
+A--&gt;B;
+A--&gt;C;
+B--&gt;D;
+C--&gt;D;</code></pre></div>
+
+<h2 id="toc_3">Sequence Diagram</h2>
+
+<div><pre><code class="language-mermaid">sequenceDiagram
+participant Alice
+participant Bob
+Alice-&gt;&gt;John: Hello John, how are you?
+loop Healthcheck
+John-&gt;&gt;John: Fight against hypochondria
+end
+Note right of John: Rational thoughts &lt;br/&gt;prevail...
+John--&gt;&gt;Alice: Great!
+John-&gt;&gt;Bob: How about you?
+Bob--&gt;&gt;John: Jolly good!</code></pre></div>
+
+<h2 id="toc_4">Gantt</h2>
+
+<div><pre><code class="language-mermaid">gantt
+title A Gantt Diagram
+
+section Section
+A task           :a1, 2014-01-01, 30d
+Another task     :after a1  , 20d
+section Another
+Task in sec      :2014-01-12  , 12d
+anther task      : 24d</code></pre></div>
+
+<h1 id="toc_5">Graphviz</h1>
+
+<blockquote>
+<p>Graphviz is open source graph visualization software. Graph visualization is a way of representing structural information as diagrams of abstract graphs and networks. It has important applications in networking, bioinformatics,  software engineering, database and web design, machine learning, and in visual interfaces for other technical domains.</p>
+</blockquote>
+
+<p>Please refer to <a href="http://www.graphviz.org/Home.php">Graphviz website</a> for details.</p>
+
+<h2 id="toc_6">Graphviz Engines</h2>
+
+<ul>
+<li>circo</li>
+<li>dot</li>
+<li>fdp</li>
+<li>neato</li>
+<li>osage</li>
+<li>twopi</li>
+</ul>
+
+<p>Here are some samples.</p>
+
+<h2 id="toc_7">Hashmap</h2>
+
+<div><pre><code class="language-dot">digraph G {
+nodesep=.05;
+rankdir=LR;
+
+node [shape=record,width=1.1,height=.1];
+node0 [label = &quot;&lt;f0&gt; |&lt;f1&gt; |&lt;f2&gt; |&lt;f3&gt; |&lt;f4&gt; |&lt;f5&gt; |&lt;f6&gt; | &quot;, height=2.5];
+
+node [width = 1.5];
+node1 [label = &quot;{&lt;n&gt; n14 | 719 |&lt;p&gt; }&quot;];
+node2 [label = &quot;{&lt;n&gt; a1 | 805 |&lt;p&gt; }&quot;];
+node3 [label = &quot;{&lt;n&gt; i9 | 718 |&lt;p&gt; }&quot;];
+node4 [label = &quot;{&lt;n&gt; e5 | 989 |&lt;p&gt; }&quot;];
+node5 [label = &quot;{&lt;n&gt; t20 | 959 |&lt;p&gt; }&quot;] ;
+node6 [label = &quot;{&lt;n&gt; o15 | 794 |&lt;p&gt; }&quot;] ;
+node7 [label = &quot;{&lt;n&gt; s19 | 659 |&lt;p&gt; }&quot;] ;
+
+node0:f0 -&gt; node1:n;
+node0:f1 -&gt; node2:n;
+node0:f2 -&gt; node3:n;
+node0:f5 -&gt; node4:n;
+node0:f6 -&gt; node5:n;
+node2:p -&gt; node6:n;
+node4:p -&gt; node7:n;
+}</code></pre></div>
+
+<h2 id="toc_8">Process diagram with clusters</h2>
+
+<div><pre><code class="language-dot">digraph G {
+
+subgraph cluster0 {
+  node [style=filled,color=white];
+  style=filled;
+  color=lightgrey;
+  a0 -&gt; a1 -&gt; a2 -&gt; a3;
+  label = &quot;process #1&quot;;
+}
+
+subgraph cluster1 {
+  node [style=filled];
+  b0 -&gt; b1 -&gt; b2 -&gt; b3;
+  label = &quot;process #2&quot;;
+  color=blue
+}
+
+start -&gt; a0;
+start -&gt; b0;
+a1 -&gt; b3;
+b2 -&gt; a3;
+a3 -&gt; a0;
+a3 -&gt; end;
+b3 -&gt; end;
+start [shape=Mdiamond];
+end [shape=Msquare];
+}
+</code></pre></div>

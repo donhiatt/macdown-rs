@@ -216,9 +216,49 @@ fn code_block_html(
         lang.as_deref().map_or("none".into(), escape_html)
     );
     // Drop the final newline so Prism doesn't render a blank last line.
-    h.push_str(&escape_html(literal.strip_suffix('\n').unwrap_or(literal)));
+    h.push_str(&escape_html(&expand_tabs(literal.strip_suffix('\n').unwrap_or(literal))));
     h.push_str("</code></pre></div>\n");
     h
+}
+
+/// Expands tabs to 4-column stops, as hoedown does, so tab-indented code
+/// looks the same in the preview.
+fn expand_tabs(text: &str) -> String {
+    if !text.contains('\t') {
+        return text.to_owned();
+    }
+    let mut out = String::with_capacity(text.len() + 16);
+    let mut col = 0usize;
+    for ch in text.chars() {
+        match ch {
+            '\t' => {
+                let n = 4 - col % 4;
+                out.extend(std::iter::repeat_n(' ', n));
+                col += n;
+            }
+            '\n' => {
+                out.push('\n');
+                col = 0;
+            }
+            c => {
+                out.push(c);
+                col += 1;
+            }
+        }
+    }
+    out
+}
+
+/// Small output-shape fixes so styles written for hoedown's HTML keep
+/// working: void elements without the XHTML slash, and table alignment as
+/// an inline `text-align` style.
+fn hoedown_compat(html: &str) -> String {
+    static VOID: OnceLock<Regex> = OnceLock::new();
+    static ALIGN: OnceLock<Regex> = OnceLock::new();
+    let void = VOID.get_or_init(|| Regex::new(r"(<(?:br|hr|img)\b[^<>]*?)\s*/>").unwrap());
+    let align = ALIGN.get_or_init(|| Regex::new(r#"<(th|td) align="(left|center|right)""#).unwrap());
+    let html = void.replace_all(html, "$1>");
+    align.replace_all(&html, r#"<$1 style="text-align: $2""#).into_owned()
 }
 
 /// Builds the `[TOC]` replacement (port of `hoedown_patch_render_toc_header`).
@@ -323,6 +363,7 @@ pub fn render_markdown(text: &str, opts: &RenderOptions, langs: &LanguageMap) ->
     comrak::format_html_with_plugins(root, &copts, &mut html, &plugins)
         .expect("writing to a String cannot fail");
 
+    html = hoedown_compat(&html);
     if opts.math {
         html = rewrite_math(&html);
     }
@@ -357,6 +398,26 @@ mod tests {
     #[test]
     fn basic_markdown() {
         assert_eq!(html("# Hi\n\nSome *text*.\n"), "<h1 id=\"toc_0\">Hi</h1>\n<p>Some <em>text</em>.</p>\n");
+    }
+
+    #[test]
+    fn output_matches_hoedown_shapes() {
+        let o = RenderOptions::default();
+        let html = render("a  \nb\n\n---\n\n![x](y.png)\n", &o).html;
+        assert!(html.contains("<br>") && !html.contains("<br />"), "{html}");
+        assert!(html.contains("<hr>") && html.contains("<img src=\"y.png\" alt=\"x\">"), "{html}");
+        let t = render("|a|b|\n|:-|-:|\n|1|2|\n", &o).html;
+        assert!(t.contains("<th style=\"text-align: left\">") && t.contains("<td style=\"text-align: right\">"), "{t}");
+        assert!(!t.contains("align=\""), "{t}");
+    }
+
+    #[test]
+    fn tabs_in_code_expand_to_four_column_stops() {
+        assert_eq!(expand_tabs("\tx"), "    x");
+        assert_eq!(expand_tabs("ab\tc"), "ab  c");
+        assert_eq!(expand_tabs("abcd\te\n\tf"), "abcd    e\n    f");
+        let html = render("```\n\tx\n```\n", &RenderOptions::default()).html;
+        assert!(html.contains("    x") && !html.contains('\t'), "{html}");
     }
 
     #[test]
