@@ -126,6 +126,7 @@ pub fn show(ui: &mut egui::Ui, tab: &mut Tab, p: &mut Preferences, lists: &Lists
                     edit |= ui.add(egui::Slider::new(&mut p.editor_maximum_width, 200.0..=2000.0).suffix(" pt")).changed();
                 });
             });
+            check(ui, &mut p.open_in_new_window, t.tr("Open files in a new window instead of a tab"), &mut edit);
             check(ui, &mut p.editor_on_right, t.tr("Show editor on the right"), &mut edit);
             check(ui, &mut p.editor_scrolls_past_end, t.tr("Allow scrolling past the end"), &mut edit);
             ui.separator();

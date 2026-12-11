@@ -9,13 +9,15 @@ mod scrollsync;
 
 use macdown_core::openreq::OpenRequest;
 
-/// Starts another process for `req`, with its own window.
-pub fn spawn_new_instance(req: &OpenRequest) {
+/// Starts another process with its own window, for `req` or empty.
+pub fn spawn_new_instance(req: Option<&OpenRequest>) {
     if let Ok(exe) = std::env::current_exe() {
-        let _ = std::process::Command::new(exe)
-            .env(instance::NEW_INSTANCE_ENV, "1")
-            .arg(&req.path)
-            .spawn();
+        let mut cmd = std::process::Command::new(exe);
+        cmd.env(instance::NEW_INSTANCE_ENV, "1");
+        if let Some(req) = req {
+            cmd.arg(&req.path);
+        }
+        let _ = cmd.spawn();
     }
 }
 
@@ -38,19 +40,13 @@ fn prepare_platform() {}
 fn main() -> eframe::Result {
     prepare_platform();
     let cwd = std::env::current_dir().unwrap_or_default();
-    let mut reqs: Vec<OpenRequest> =
+    let reqs: Vec<OpenRequest> =
         std::env::args().skip(1).filter_map(|a| OpenRequest::from_arg(&a, &cwd)).collect();
 
     let single = std::env::var_os(instance::NEW_INSTANCE_ENV).is_none();
     // An already-running instance takes the request and we're done.
     if single && !reqs.is_empty() && instance::forward(&reqs) {
         return Ok(());
-    }
-
-    // No window per extra file: each gets its own process.
-    let first = if reqs.is_empty() { None } else { Some(reqs.remove(0)) };
-    for extra in &reqs {
-        spawn_new_instance(extra);
     }
 
     let options = eframe::NativeOptions {
@@ -75,7 +71,7 @@ fn main() -> eframe::Result {
                 let ctx = cc.egui_ctx.clone();
                 instance::listen(tx, move || ctx.request_repaint());
             }
-            Ok(Box::new(app::App::new(first, rx)))
+            Ok(Box::new(app::App::new(reqs, rx)))
         }),
     )
 }

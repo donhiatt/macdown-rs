@@ -26,6 +26,13 @@ const RENDER_DEBOUNCE: Duration = Duration::from_millis(150);
 const MATHJAX_CDN: &str =
     "https://cdnjs.cloudflare.com/ajax/libs/mathjax/2.7.3/MathJax.js?config=TeX-AMS-MML_HTMLorMML";
 const SHORTCUT_OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
+const SHORTCUT_NEW_TAB: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::T);
+const SHORTCUT_NEW_WINDOW: KeyboardShortcut =
+    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::N);
+const SHORTCUT_CLOSE_TAB: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::W);
+const SHORTCUT_NEXT_TAB: KeyboardShortcut = KeyboardShortcut::new(Modifiers::CTRL, Key::Tab);
+const SHORTCUT_PREV_TAB: KeyboardShortcut =
+    KeyboardShortcut::new(Modifiers::CTRL.plus(Modifiers::SHIFT), Key::Tab);
 const SHORTCUT_SAVE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
 const SHORTCUT_PREFS: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Comma);
 const SHORTCUT_PRINT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::P);
@@ -54,8 +61,37 @@ fn ask_save_changes(name: &str) -> SaveChoice {
     }
 }
 
-fn editor_id() -> Id {
-    Id::unique("macdown-editor")
+fn editor_id(doc: u64) -> Id {
+    Id::unique(("macdown-editor", doc))
+}
+
+/// One open document (a tab).
+struct Doc {
+    /// Stable identity, so egui keeps cursor, undo and scroll state per tab.
+    id: u64,
+    text: String,
+    path: Option<PathBuf>,
+    dirty: bool,
+    /// Editor lines that map to preview headers/images (scroll sync).
+    anchors: Vec<Anchor>,
+}
+
+impl Doc {
+    fn new(id: u64, text: String, path: Option<PathBuf>) -> Self {
+        Self { id, text, path, dirty: false, anchors: Vec::new() }
+    }
+
+    fn name(&self) -> String {
+        self.path
+            .as_deref()
+            .and_then(|p| p.file_name())
+            .map_or_else(|| "Untitled".to_owned(), |n| n.to_string_lossy().into_owned())
+    }
+
+    /// An untouched untitled document, which opening a file may replace.
+    fn is_pristine(&self) -> bool {
+        self.path.is_none() && !self.dirty
+    }
 }
 
 /// One Format-menu entry: label, command and (MacDown's) keyboard shortcut.
@@ -100,9 +136,9 @@ fn command_table() -> Vec<CommandEntry> {
 pub struct App {
     prefs: Preferences,
     prefs_path: Option<PathBuf>,
-    text: String,
-    path: Option<PathBuf>,
-    dirty: bool,
+    docs: Vec<Doc>,
+    active: usize,
+    next_doc_id: u64,
     preview: Preview,
     render_at: Option<Instant>,
     styles: Vec<String>,
@@ -121,8 +157,6 @@ pub struct App {
     bold_available: bool,
     prefs_open: bool,
     prefs_tab: prefs_ui::Tab,
-    /// Editor lines that map to preview headers/images (scroll sync).
-    anchors: Vec<Anchor>,
     /// Latest layout and counts reported by the preview page.
     report: Option<Report>,
     /// Last scroll position pushed to the preview; `None` forces a resend.
@@ -192,7 +226,7 @@ fn prefs_file() -> Option<PathBuf> {
 }
 
 impl App {
-    pub fn new(open: Option<OpenRequest>, requests: Receiver<OpenRequest>) -> Self {
+    pub fn new(open: Vec<OpenRequest>, requests: Receiver<OpenRequest>) -> Self {
         let prefs_path = prefs_file();
         let (prefs, status) = match prefs_path.as_deref().map(Preferences::load) {
             Some(Ok(p)) => (p, String::new()),
@@ -214,9 +248,9 @@ impl App {
             theme: load_theme(&prefs.editor_style_name),
             prefs,
             prefs_path,
-            text: String::new(),
-            path: None,
-            dirty: false,
+            docs: vec![Doc::new(0, String::new(), None)],
+            active: 0,
+            next_doc_id: 1,
             preview: Preview::default(),
             render_at: Some(Instant::now()),
             styles: list_resources("Styles", "css"),
@@ -232,84 +266,162 @@ impl App {
             bold_available: Resources::get("Fonts/Hack-Bold.ttf").is_some(),
             prefs_open: false,
             prefs_tab: prefs_ui::Tab::default(),
-            anchors: Vec::new(),
             report: None,
             sent_scroll: None,
         };
         app.requests = Some(requests);
-        match open {
-            Some(r) => app.open_request(r),
-            None => {
-                app.text = Resources::get("help.md")
-                    .and_then(|f| String::from_utf8(f.data.into_owned()).ok())
-                    .unwrap_or_default();
-            }
+        if open.is_empty() {
+            app.docs[0].text = Resources::get("help.md")
+                .and_then(|f| String::from_utf8(f.data.into_owned()).ok())
+                .unwrap_or_default();
+        }
+        for r in open {
+            app.open_request(r);
         }
         app
     }
 
-    /// Opens a request from the command line or another launch. A path that
-    /// doesn't exist yet starts an empty document there (as MacDown does).
+    /// Opens a request from the command line or another launch: in a new tab,
+    /// or in its own window if that is the preference. A path that doesn't
+    /// exist yet starts an empty document there (as MacDown does).
     fn open_request(&mut self, req: OpenRequest) {
         if std::env::var_os("MACDOWN_LOG_REQUESTS").is_some() {
             eprintln!("[app] open {req:?}");
         }
-        if req.path.exists() {
-            self.open_path(req.path.clone());
-        } else {
-            self.text.clear();
-            self.path = Some(req.path.clone());
-            self.dirty = false;
-            self.status = format!("New file {}", req.path.display());
-            self.render_at = Some(Instant::now());
+        // The first document of a launch fills the untouched start-up tab.
+        let fresh_window = self.docs.len() == 1 && self.docs[0].is_pristine();
+        if self.prefs.open_in_new_window && !fresh_window {
+            crate::spawn_new_instance(Some(&req));
+            return;
         }
+        self.open_in_tab(req.path.clone());
         self.goto = req.line.map(|l| (l, req.column));
     }
 
-    /// Takes requests forwarded by later launches. A window with unsaved
-    /// changes is never replaced; the request gets its own process.
+    /// Takes requests forwarded by later launches.
     fn poll_requests(&mut self, ctx: &egui::Context) {
         let Some(rx) = &self.requests else { return };
         let pending: Vec<OpenRequest> = rx.try_iter().collect();
         for req in pending {
-            if self.dirty {
-                crate::spawn_new_instance(&req);
-            } else {
-                self.open_request(req);
-                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            self.open_request(req);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+    }
+
+    fn switch_to(&mut self, index: usize) {
+        if index < self.docs.len() && index != self.active {
+            self.active = index;
+            // The shared preview now shows another document.
+            self.report = None;
+            self.sent_scroll = None;
+            self.render_at = Some(Instant::now());
+        }
+    }
+
+    /// Adds a document and makes it the active tab.
+    fn add_tab(&mut self, text: String, path: Option<PathBuf>) {
+        // An untouched untitled tab is replaced rather than left behind.
+        if self.docs[self.active].is_pristine() {
+            let id = self.docs[self.active].id;
+            self.docs[self.active] = Doc::new(id, text, path);
+            self.report = None;
+            self.sent_scroll = None;
+            self.render_at = Some(Instant::now());
+            return;
+        }
+        let id = self.next_doc_id;
+        self.next_doc_id += 1;
+        self.docs.push(Doc::new(id, text, path));
+        let last = self.docs.len() - 1;
+        self.switch_to(last);
+    }
+
+    fn new_tab(&mut self) {
+        let id = self.next_doc_id;
+        self.next_doc_id += 1;
+        self.docs.push(Doc::new(id, String::new(), None));
+        let last = self.docs.len() - 1;
+        self.switch_to(last);
+    }
+
+    /// Opens `path` in a tab, or switches to the tab that already has it.
+    /// A path that doesn't exist yet starts an empty document there.
+    fn open_in_tab(&mut self, path: PathBuf) {
+        let same = |a: &std::path::Path, b: &std::path::Path| {
+            a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)
+        };
+        if let Some(i) = self.docs.iter().position(|d| d.path.as_deref().is_some_and(|p| same(p, &path))) {
+            self.switch_to(i);
+            return;
+        }
+        if path.exists() {
+            match std::fs::read_to_string(&path) {
+                Ok(t) => {
+                    self.remember(&path);
+                    self.add_tab(t, Some(path));
+                    self.status.clear();
+                }
+                Err(e) => self.status = format!("Couldn't open {}: {e}", path.display()),
+            }
+        } else {
+            self.status = format!("New file {}", path.display());
+            self.add_tab(String::new(), Some(path));
+        }
+    }
+
+    /// Closes tab `index` after asking about unsaved changes. Returns false
+    /// if the user cancelled. Closing the last tab closes the window.
+    fn close_tab(&mut self, ctx: &egui::Context, index: usize) -> bool {
+        if index >= self.docs.len() {
+            return false;
+        }
+        // Save and the dialog act on the active tab, so show the one at stake.
+        self.switch_to(index);
+        if !self.confirm_discard() {
+            return false;
+        }
+        if self.docs.len() == 1 {
+            self.docs[0].dirty = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return true;
+        }
+        self.docs.remove(index);
+        // Keep showing the neighbour that slid into place.
+        let next = index.min(self.docs.len() - 1);
+        self.active = next;
+        self.report = None;
+        self.sent_scroll = None;
+        self.render_at = Some(Instant::now());
+        true
+    }
+
+    /// Asks about every document with unsaved changes. False if cancelled.
+    fn confirm_close_window(&mut self) -> bool {
+        let dirty: Vec<usize> = (0..self.docs.len()).filter(|&i| self.docs[i].dirty).collect();
+        for i in dirty {
+            self.switch_to(i);
+            if !self.confirm_discard() {
+                return false;
             }
         }
+        true
     }
 
     /// Moves the caret to a requested line/column once the text is loaded.
     fn apply_goto(&mut self, ctx: &egui::Context) {
         let Some((line, column)) = self.goto.take() else { return };
-        let at = char_index_of(&self.text, line, column);
-        let st = macdown_core::edit::TextState::caret(&self.text, at);
-        editor::write_state(ctx, editor_id(), &mut self.text, st);
-        ctx.memory_mut(|m| m.request_focus(editor_id()));
-    }
-
-    fn open_path(&mut self, path: PathBuf) {
-        match std::fs::read_to_string(&path) {
-            Ok(t) => {
-                self.text = t;
-                self.remember(&path);
-                self.path = Some(path);
-                self.dirty = false;
-                self.status.clear();
-                self.render_at = Some(Instant::now());
-            }
-            Err(e) => self.status = format!("Couldn't open {}: {e}", path.display()),
-        }
+        let at = char_index_of(&self.docs[self.active].text, line, column);
+        let st = macdown_core::edit::TextState::caret(&self.docs[self.active].text, at);
+        editor::write_state(ctx, editor_id(self.docs[self.active].id), &mut self.docs[self.active].text, st);
+        ctx.memory_mut(|m| m.request_focus(editor_id(self.docs[self.active].id)));
     }
 
     fn save_to(&mut self, path: PathBuf) {
-        match std::fs::write(&path, &self.text) {
+        match std::fs::write(&path, &self.docs[self.active].text) {
             Ok(()) => {
                 self.remember(&path);
-                self.path = Some(path);
-                self.dirty = false;
+                self.docs[self.active].path = Some(path);
+                self.docs[self.active].dirty = false;
                 self.status.clear();
                 self.render_at = Some(Instant::now()); // doc dir may have changed
             }
@@ -318,7 +430,7 @@ impl App {
     }
 
     fn save(&mut self) {
-        match self.path.clone() {
+        match self.docs[self.active].path.clone() {
             Some(p) => self.save_to(p),
             None => self.save_as(),
         }
@@ -326,7 +438,7 @@ impl App {
 
     fn save_as(&mut self) {
         let mut dlg = rfd::FileDialog::new().add_filter("Markdown", &["md", "markdown", "txt"]);
-        if let Some(dir) = self.path.as_deref().and_then(|p| p.parent()) {
+        if let Some(dir) = self.docs[self.active].path.as_deref().and_then(|p| p.parent()) {
             dlg = dlg.set_directory(dir);
         }
         if let Some(p) = dlg.set_file_name("Untitled.md").save_file() {
@@ -334,13 +446,23 @@ impl App {
         }
     }
 
-    fn open_dialog(&mut self) {
-        if let Some(p) = rfd::FileDialog::new()
+    /// File > Open: a tab, or a new window if `new_window` (or the
+    /// preference) says so.
+    fn open_dialog(&mut self, new_window: bool) {
+        let Some(p) = rfd::FileDialog::new()
             .add_filter("Markdown", &["md", "markdown", "mdown", "txt"])
             .pick_file()
-            && self.confirm_discard()
-        {
-            self.open_path(p);
+        else {
+            return;
+        };
+        self.open_file(p, new_window);
+    }
+
+    fn open_file(&mut self, path: PathBuf, new_window: bool) {
+        if new_window {
+            crate::spawn_new_instance(Some(&OpenRequest { path, line: None, column: None }));
+        } else {
+            self.open_request(OpenRequest { path, line: None, column: None });
         }
     }
 
@@ -351,19 +473,15 @@ impl App {
     }
 
     fn confirm_discard_with(&mut self, ask: impl FnOnce(&str) -> SaveChoice) -> bool {
-        if !self.dirty {
+        if !self.docs[self.active].dirty {
             return true;
         }
-        let name = self
-            .path
-            .as_deref()
-            .and_then(|p| p.file_name())
-            .map_or_else(|| "Untitled".to_owned(), |n| n.to_string_lossy().into_owned());
+        let name = self.docs[self.active].name();
         match ask(&name) {
             SaveChoice::Save => {
                 self.save();
                 // A cancelled Save As leaves the document dirty: stay put.
-                !self.dirty
+                !self.docs[self.active].dirty
             }
             SaveChoice::Discard => true,
             SaveChoice::Cancel => false,
@@ -385,14 +503,14 @@ impl App {
     }
 
     fn text_changed(&mut self) {
-        self.dirty = true;
-        self.anchors = anchors(&self.text);
+        self.docs[self.active].dirty = true;
+        self.docs[self.active].anchors = anchors(&self.docs[self.active].text);
         self.render_at = Some(Instant::now() + RENDER_DEBOUNCE);
     }
 
     fn run_command(&mut self, ctx: &egui::Context, cmd: Command) {
-        editor::run_command(ctx, editor_id(), &mut self.text, cmd, &self.prefs);
-        ctx.memory_mut(|m| m.request_focus(editor_id()));
+        editor::run_command(ctx, editor_id(self.docs[self.active].id), &mut self.docs[self.active].text, cmd, &self.prefs);
+        ctx.memory_mut(|m| m.request_focus(editor_id(self.docs[self.active].id)));
         self.text_changed();
     }
 
@@ -513,12 +631,12 @@ impl App {
     }
 
     fn title(&self) -> String {
-        title_string(&self.text).unwrap_or_default()
+        title_string(&self.docs[self.active].text).unwrap_or_default()
     }
 
     /// A standalone HTML document (styles and bundled scripts inlined).
     fn export_html(&self) -> String {
-        let out = render_markdown(&self.text, &self.prefs.render_options(), &self.languages);
+        let out = render_markdown(&self.docs[self.active].text, &self.prefs.render_options(), &self.languages);
         let (styles, scripts) = self.assets(true, &out.languages);
         let body = format!("<div id=\"md-body\">{}</div>", out.html);
         render_page(
@@ -528,10 +646,10 @@ impl App {
     }
 
     fn export_html_dialog(&mut self) {
-        let stem = self.path.as_deref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().into_owned());
+        let stem = self.docs[self.active].path.as_deref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().into_owned());
         let name = format!("{}.html", stem.as_deref().unwrap_or("Untitled"));
         let mut dlg = rfd::FileDialog::new().add_filter("HTML", &["html", "htm"]);
-        if let Some(dir) = self.path.as_deref().and_then(|p| p.parent()) {
+        if let Some(dir) = self.docs[self.active].path.as_deref().and_then(|p| p.parent()) {
             dlg = dlg.set_directory(dir);
         }
         if let Some(p) = dlg.set_file_name(name).save_file() {
@@ -544,7 +662,7 @@ impl App {
 
     /// Copies the rendered body HTML (not a full page), like Copy HTML.
     fn copy_html(&mut self, ctx: &egui::Context) {
-        let out = render_markdown(&self.text, &self.prefs.render_options(), &self.languages);
+        let out = render_markdown(&self.docs[self.active].text, &self.prefs.render_options(), &self.languages);
         ctx.copy_text(out.html);
         self.status = "Copied HTML to the clipboard".into();
     }
@@ -592,8 +710,8 @@ impl App {
     }
 
     fn render(&mut self) {
-        self.anchors = anchors(&self.text);
-        let out = render_markdown(&self.text, &self.prefs.render_options(), &self.languages);
+        self.docs[self.active].anchors = anchors(&self.docs[self.active].text);
+        let out = render_markdown(&self.docs[self.active].text, &self.prefs.render_options(), &self.languages);
         let (styles, scripts) = self.assets(false, &out.languages);
 
         let tags = |a: &[Asset]| -> String {
@@ -601,24 +719,54 @@ impl App {
         };
         let shell_key = format!("{}|{}", tags(&styles), tags(&scripts));
 
-        let title = title_string(&self.text).unwrap_or_default();
+        let title = title_string(&self.docs[self.active].text).unwrap_or_default();
         let body = format!("<div id=\"md-body\">{}</div>", out.html);
         let page = render_page(
             DEFAULT_TEMPLATE, &title, &body, &styles, AssetOption::FullLink, &scripts, AssetOption::FullLink,
         )
         .unwrap_or_else(|e| format!("<pre>Template error: {e}</pre>"));
 
-        let doc_dir = self.path.as_deref().and_then(|p| p.parent()).map(PathBuf::from);
+        let doc_dir = self.docs[self.active].path.as_deref().and_then(|p| p.parent()).map(PathBuf::from);
         self.preview.set_content(page, out.html, shell_key, doc_dir);
     }
 
     fn window_title(&self) -> String {
-        let name = self
-            .path
-            .as_deref()
-            .and_then(|p| p.file_name())
-            .map_or("Untitled".into(), |n| n.to_string_lossy().into_owned());
-        format!("{name}{} — MacDown-rs", if self.dirty { " •" } else { "" })
+        let doc = &self.docs[self.active];
+        format!("{}{} — MacDown-rs", doc.name(), if doc.dirty { " •" } else { "" })
+    }
+
+    /// One selectable label per document, each with a close button;
+    /// middle-click closes too.
+    fn tab_bar(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let (mut switch, mut close) = (None, None);
+        egui::ScrollArea::horizontal().auto_shrink([false, true]).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                for (i, doc) in self.docs.iter().enumerate() {
+                    let label = format!("{}{}", doc.name(), if doc.dirty { " •" } else { "" });
+                    let mut tab = ui.selectable_label(i == self.active, label);
+                    if let Some(p) = &doc.path {
+                        tab = tab.on_hover_text(p.display().to_string());
+                    }
+                    if tab.clicked() {
+                        switch = Some(i);
+                    }
+                    if tab.middle_clicked() {
+                        close = Some(i);
+                    }
+                    if ui.small_button("×").on_hover_text(self.catalog.tr("Close Tab")).clicked() {
+                        close = Some(i);
+                    }
+                    ui.add_space(6.0);
+                }
+            });
+        });
+        if let Some(i) = switch {
+            self.switch_to(i);
+        }
+        if let Some(i) = close {
+            self.close_tab(&ctx, i);
+        }
     }
 
     fn menu_bar(&mut self, ui: &mut egui::Ui) {
@@ -626,10 +774,25 @@ impl App {
         let t = Rc::clone(&self.catalog);
         let (mut prefs_changed, mut rerender) = (false, false);
         let mut command = None;
+        let mut close_tab = None;
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button(t.tr("File"), |ui| {
-                if ui.button(t.tr("Open…")).clicked() {
-                    self.open_dialog();
+                if ui.add(egui::Button::new(t.tr("New Tab")).shortcut_text(ctx.format_shortcut(&SHORTCUT_NEW_TAB))).clicked() {
+                    self.new_tab();
+                    ui.close();
+                }
+                if ui.add(egui::Button::new(t.tr("New Window")).shortcut_text(ctx.format_shortcut(&SHORTCUT_NEW_WINDOW))).clicked() {
+                    crate::spawn_new_instance(None);
+                    ui.close();
+                }
+                ui.separator();
+                if ui.add(egui::Button::new(t.tr("Open…")).shortcut_text(ctx.format_shortcut(&SHORTCUT_OPEN))).clicked() {
+                    self.open_dialog(self.prefs.open_in_new_window);
+                    ui.close();
+                }
+                let other = if self.prefs.open_in_new_window { t.tr("Open in New Tab…") } else { t.tr("Open in New Window…") };
+                if ui.button(other).clicked() {
+                    self.open_dialog(!self.prefs.open_in_new_window);
                     ui.close();
                 }
                 let mut recent_pick = None;
@@ -652,10 +815,12 @@ impl App {
                         }
                     });
                 });
-                if let Some(p) = recent_pick
-                    && self.confirm_discard()
-                {
-                    self.open_path(p);
+                if let Some(p) = recent_pick {
+                    self.open_file(p, self.prefs.open_in_new_window);
+                }
+                if ui.add(egui::Button::new(t.tr("Close Tab")).shortcut_text(ctx.format_shortcut(&SHORTCUT_CLOSE_TAB))).clicked() {
+                    close_tab = Some(self.active);
+                    ui.close();
                 }
                 if ui.button(t.tr("Save")).clicked() {
                     self.save();
@@ -780,6 +945,9 @@ impl App {
         if let Some(cmd) = command {
             self.run_command(&ctx, cmd);
         }
+        if let Some(i) = close_tab {
+            self.close_tab(&ctx, i);
+        }
         if rerender {
             self.render_at = Some(Instant::now());
         }
@@ -795,16 +963,18 @@ impl eframe::App for App {
         // Cmd+Q bypasses the window; macOS asks us via the app delegate.
         #[cfg(target_os = "macos")]
         {
-            crate::macos_open::set_dirty(self.dirty);
+            crate::macos_open::set_dirty(self.docs.iter().any(|d| d.dirty));
             if crate::macos_open::take_quit_request() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
         // Window close button, File > Exit and the OS quit all arrive here.
-        if self.dirty && ctx.input(|i| i.viewport().close_requested()) {
+        if self.docs.iter().any(|d| d.dirty) && ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            if self.confirm_discard() {
-                self.dirty = false;
+            if self.confirm_close_window() {
+                for d in &mut self.docs {
+                    d.dirty = false;
+                }
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
@@ -812,7 +982,23 @@ impl eframe::App for App {
         self.apply_goto(&ctx);
 
         if ctx.input_mut(|i| i.consume_shortcut(&SHORTCUT_OPEN)) {
-            self.open_dialog();
+            self.open_dialog(self.prefs.open_in_new_window);
+        }
+        if ctx.input_mut(|i| i.consume_shortcut(&SHORTCUT_NEW_WINDOW)) {
+            crate::spawn_new_instance(None);
+        }
+        if ctx.input_mut(|i| i.consume_shortcut(&SHORTCUT_NEW_TAB)) {
+            self.new_tab();
+        }
+        if ctx.input_mut(|i| i.consume_shortcut(&SHORTCUT_CLOSE_TAB)) {
+            self.close_tab(&ctx, self.active);
+        }
+        let n = self.docs.len();
+        if ctx.input_mut(|i| i.consume_shortcut(&SHORTCUT_PREV_TAB)) {
+            self.switch_to((self.active + n - 1) % n);
+        }
+        if ctx.input_mut(|i| i.consume_shortcut(&SHORTCUT_NEXT_TAB)) {
+            self.switch_to((self.active + 1) % n);
         }
         if ctx.input_mut(|i| i.consume_shortcut(&SHORTCUT_PRINT)) {
             self.print_preview();
@@ -832,6 +1018,9 @@ impl eframe::App for App {
         }
 
         egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
+        if self.docs.len() > 1 {
+            egui::Panel::top("tabs").show(ui, |ui| self.tab_bar(ui));
+        }
 
         if let Some(r) = self.preview.take_report() {
             self.report = Some(r);
@@ -858,7 +1047,7 @@ impl eframe::App for App {
             if self.prefs.editor_on_right { egui::Panel::right("editor") } else { egui::Panel::left("editor") };
         editor_panel.resizable(true).default_size(half).show(ui, |ui| {
             editor::apply_theme_visuals(ui, &self.theme);
-            let keys_changed = editor::intercept_events(&ctx, editor_id(), &mut self.text, &self.prefs);
+            let keys_changed = editor::intercept_events(&ctx, editor_id(self.docs[self.active].id), &mut self.docs[self.active].text, &self.prefs);
 
             let base_size = self.prefs.editor_base_font.size as f32;
             let line_spacing = self.prefs.editor_line_spacing as f32;
@@ -878,15 +1067,17 @@ impl eframe::App for App {
                 ui.painter().layout_job(editor::layout_job(text, segs, theme, base_size, line_spacing, wrap, bold_ok))
             };
 
+            let doc_id = self.docs[self.active].id;
             let mut typed = false;
             let mut header_ys = Vec::new();
-            let area = egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
+            let area = egui::ScrollArea::both().id_salt(doc_id).auto_shrink(false).show(ui, |ui| {
                 let origin_y = ui.min_rect().min.y;
                 ui.add_space(vinset);
                 let margin = egui::Margin { left: hinset as i8, right: hinset as i8, top: 0, bottom: 0 };
                 egui::Frame::NONE.inner_margin(margin).show(ui, |ui| {
-                    let editor = egui::TextEdit::multiline(&mut self.text)
-                        .id(editor_id())
+                    let id = editor_id(doc_id);
+                    let editor = egui::TextEdit::multiline(&mut self.docs[self.active].text)
+                        .id(id)
                         .layouter(&mut layouter)
                         .desired_width(f32::INFINITY)
                         .desired_rows(40)
@@ -896,7 +1087,7 @@ impl eframe::App for App {
                     typed = out.response.changed();
                     // Galley-local y -> scroll-content y (accounts for the top inset).
                     let shift = out.galley_pos.y - origin_y;
-                    header_ys = scrollsync::editor_header_ys(&out.galley, &self.anchors)
+                    header_ys = scrollsync::editor_header_ys(&out.galley, &self.docs[self.active].anchors)
                         .into_iter()
                         .map(|y| y + shift)
                         .collect();
@@ -944,10 +1135,10 @@ mod tests {
 
     #[test]
     fn export_is_standalone() {
-        let mut app = App::new(None, std::sync::mpsc::channel().1);
+        let mut app = App::new(Vec::new(), std::sync::mpsc::channel().1);
         app.prefs = Preferences::default();
         app.prefs.html_task_list = true;
-        app.text = "# Hi\n\n- [x] done\n".into();
+        app.docs[app.active].text = "# Hi\n\n- [x] done\n".into();
         let html = app.export_html();
         assert!(html.contains("<style"), "styles inlined");
         assert!(html.contains("<h1"), "body rendered");
@@ -976,10 +1167,10 @@ mod tests {
 
     #[test]
     fn highlighting_embeds_prism_for_used_languages_only() {
-        let mut app = App::new(None, std::sync::mpsc::channel().1);
+        let mut app = App::new(Vec::new(), std::sync::mpsc::channel().1);
         app.prefs = Preferences::default();
         app.prefs.html_syntax_highlighting = true;
-        app.text = "```cpp\nint x;\n```\n".into();
+        app.docs[app.active].text = "```cpp\nint x;\n```\n".into();
         let html = app.export_html();
         assert!(html.contains("alignas"), "cpp grammar");
         assert!(html.contains("Prism.languages.c=Prism.languages.extend"), "cpp depends on c");
@@ -989,20 +1180,20 @@ mod tests {
 
     #[test]
     fn highlighting_off_loads_no_prism() {
-        let mut app = App::new(None, std::sync::mpsc::channel().1);
+        let mut app = App::new(Vec::new(), std::sync::mpsc::channel().1);
         app.prefs = Preferences::default();
         app.prefs.html_syntax_highlighting = false;
-        app.text = "```cpp\nint x;\n```\n".into();
+        app.docs[app.active].text = "```cpp\nint x;\n```\n".into();
         assert!(!app.export_html().contains("Prism.languages"));
     }
 
     fn app_with(text: &str, dirty: bool, path: Option<PathBuf>) -> App {
-        let mut app = App::new(None, std::sync::mpsc::channel().1);
+        let mut app = App::new(Vec::new(), std::sync::mpsc::channel().1);
         app.prefs = Preferences::default();
         app.prefs_path = None; // never touch the real preferences file
-        app.text = text.into();
-        app.dirty = dirty;
-        app.path = path;
+        app.docs[app.active].text = text.into();
+        app.docs[app.active].dirty = dirty;
+        app.docs[app.active].path = path;
         app
     }
 
@@ -1019,7 +1210,7 @@ mod tests {
             assert_eq!(name, "a.md");
             SaveChoice::Cancel
         }));
-        assert!(app.dirty);
+        assert!(app.docs[app.active].dirty);
         assert!(app.confirm_discard_with(|_| SaveChoice::Discard));
     }
 
@@ -1029,7 +1220,52 @@ mod tests {
         let mut app = app_with("hello", true, Some(path.clone()));
         assert!(app.confirm_discard_with(|_| SaveChoice::Save));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "hello");
-        assert!(!app.dirty);
+        assert!(!app.docs[app.active].dirty);
         let _ = std::fs::remove_file(&path);
+    }
+
+    fn temp_md(name: &str, text: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!("macdown-rs-tab-{}-{name}.md", std::process::id()));
+        std::fs::write(&p, text).unwrap();
+        p
+    }
+
+    #[test]
+    fn files_open_in_tabs_and_reopening_switches() {
+        let (a, b) = (temp_md("a", "A"), temp_md("b", "B"));
+        let mut app = app_with("", false, None);
+        app.open_in_tab(a.clone());
+        assert_eq!(app.docs.len(), 1, "the untouched start-up tab is reused");
+        app.open_in_tab(b.clone());
+        assert_eq!(app.docs.len(), 2);
+        assert_eq!(app.docs[app.active].text, "B");
+        app.open_in_tab(a.clone());
+        assert_eq!(app.docs.len(), 2, "already open: just switch");
+        assert_eq!(app.docs[app.active].text, "A");
+        let _ = (std::fs::remove_file(a), std::fs::remove_file(b));
+    }
+
+    #[test]
+    fn closing_tabs_keeps_a_neighbour_and_the_last_one_closes_the_window() {
+        let (a, b) = (temp_md("c", "A"), temp_md("d", "B"));
+        let mut app = app_with("", false, None);
+        app.open_in_tab(a.clone());
+        app.open_in_tab(b.clone());
+        let ctx = egui::Context::default();
+        assert!(app.close_tab(&ctx, 1));
+        assert_eq!((app.docs.len(), app.docs[app.active].text.as_str()), (1, "A"));
+        assert!(app.close_tab(&ctx, 0));
+        assert_eq!(app.docs.len(), 1, "the last tab stays; the window is told to close");
+        let _ = (std::fs::remove_file(a), std::fs::remove_file(b));
+    }
+
+    #[test]
+    fn a_dirty_tab_is_not_replaced_by_opening() {
+        let a = temp_md("e", "A");
+        let mut app = app_with("typed", true, None);
+        app.open_in_tab(a.clone());
+        assert_eq!(app.docs.len(), 2);
+        assert_eq!(app.docs[0].text, "typed");
+        let _ = std::fs::remove_file(a);
     }
 }

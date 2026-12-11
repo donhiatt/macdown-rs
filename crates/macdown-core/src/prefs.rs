@@ -105,6 +105,8 @@ pub struct Preferences {
 
     /// Most recently opened or saved files, newest first.
     pub recent_files: Vec<PathBuf>,
+    /// Open files in their own window instead of a tab (MacDown-rs addition).
+    pub open_in_new_window: bool,
 }
 
 /// How many files "Open Recent" remembers.
@@ -177,6 +179,7 @@ impl Default for Preferences {
             suppresses_untitled_document_on_launch: false,
             create_file_for_link_target: false,
             recent_files: Vec::new(),
+            open_in_new_window: false,
         }
     }
 }
