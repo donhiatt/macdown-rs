@@ -1,0 +1,16 @@
+//! Platform-independent core of MacDown: Markdown rendering, HTML page
+//! assembly, front matter, color parsing and text helpers.
+//!
+//! This crate has no GUI dependencies so it can be tested everywhere.
+
+pub mod asset;
+pub mod color;
+mod color_names;
+pub mod frontmatter;
+pub mod page;
+pub mod render;
+pub mod text;
+
+pub use asset::{Asset, AssetKind, AssetOption, AssetSource};
+pub use color::Rgba;
+pub use render::{render_markdown, RenderOptions, RenderOutput};
