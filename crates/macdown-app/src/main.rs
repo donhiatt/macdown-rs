@@ -1,6 +1,7 @@
 mod app;
 mod editor;
 mod preview;
+mod prefs_ui;
 mod scrollsync;
 
 fn main() -> eframe::Result {

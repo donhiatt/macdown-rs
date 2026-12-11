@@ -1,4 +1,5 @@
 use crate::editor::{self, HighlightCache};
+use crate::prefs_ui;
 use crate::preview::{Preview, Report, Resources, res_url};
 use crate::scrollsync::{self, EditorMetrics, PreviewMetrics};
 use eframe::egui::{self, Id, Key, KeyboardShortcut, Modifiers};
@@ -21,6 +22,7 @@ const MATHJAX_CDN: &str =
     "https://cdnjs.cloudflare.com/ajax/libs/mathjax/2.7.3/MathJax.js?config=TeX-AMS-MML_HTMLorMML";
 const SHORTCUT_OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
 const SHORTCUT_SAVE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
+const SHORTCUT_PREFS: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Comma);
 const FALLBACK_THEME: &str = "Tomorrow+";
 
 fn editor_id() -> Id {
@@ -81,6 +83,8 @@ pub struct App {
     languages: LanguageMap,
     status: String,
     shown_title: String,
+    prefs_open: bool,
+    prefs_tab: prefs_ui::Tab,
     /// Editor lines that map to preview headers/images (scroll sync).
     anchors: Vec<Anchor>,
     /// Latest layout and counts reported by the preview page.
@@ -135,6 +139,8 @@ impl App {
             languages,
             status,
             shown_title: String::new(),
+            prefs_open: false,
+            prefs_tab: prefs_ui::Tab::default(),
             anchors: Vec::new(),
             report: None,
             sent_scroll: None,
@@ -254,6 +260,30 @@ impl App {
         (styles, scripts)
     }
 
+    /// The preferences window. The native preview draws above egui, so the
+    /// preview is hidden while this is open (see `ui`).
+    fn prefs_window(&mut self, ctx: &egui::Context) {
+        if !self.prefs_open {
+            return;
+        }
+        let mut open = true;
+        let mut changes = prefs_ui::Changes::default();
+        let lists = prefs_ui::Lists { styles: &self.styles, themes: &self.theme_names };
+        egui::Window::new("Preferences").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
+            changes = prefs_ui::show(ui, &mut self.prefs_tab, &mut self.prefs, &lists);
+        });
+        self.prefs_open = open;
+        if changes.theme {
+            self.theme = load_theme(&self.prefs.editor_style_name);
+        }
+        if changes.rerender {
+            self.render_at = Some(Instant::now());
+        }
+        if changes.saved {
+            self.save_prefs();
+        }
+    }
+
     /// Status-bar text for the word/character count, if enabled.
     fn count_label(&self) -> Option<String> {
         if !self.prefs.editor_show_word_count {
@@ -334,6 +364,12 @@ impl App {
                 }
                 if ui.button("Save As…").clicked() {
                     self.save_as();
+                    ui.close();
+                }
+                ui.separator();
+                let sc = ctx.format_shortcut(&SHORTCUT_PREFS);
+                if ui.add(egui::Button::new("Preferences…").shortcut_text(sc)).clicked() {
+                    self.prefs_open = true;
                     ui.close();
                 }
             });
@@ -443,6 +479,9 @@ impl eframe::App for App {
         if ctx.input_mut(|i| i.consume_shortcut(&SHORTCUT_OPEN)) {
             self.open_dialog();
         }
+        if ctx.input_mut(|i| i.consume_shortcut(&SHORTCUT_PREFS)) {
+            self.prefs_open = true;
+        }
         if ctx.input_mut(|i| i.consume_shortcut(&SHORTCUT_SAVE)) {
             self.save();
         }
@@ -525,7 +564,8 @@ impl eframe::App for App {
                 ctx.request_repaint_after(at - now);
             }
         }
-        self.preview.set_visible(!ctx.any_popup_open());
+        self.prefs_window(&ctx);
+        self.preview.set_visible(!ctx.any_popup_open() && !self.prefs_open);
         self.preview.sync();
 
         let title = self.window_title();
