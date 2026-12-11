@@ -31,6 +31,29 @@ const SHORTCUT_PREFS: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAN
 const SHORTCUT_PRINT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::P);
 const FALLBACK_THEME: &str = "Tomorrow+";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SaveChoice {
+    Save,
+    Discard,
+    Cancel,
+}
+
+fn ask_save_changes(name: &str) -> SaveChoice {
+    let answer = rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Warning)
+        .set_title("MacDown-rs")
+        .set_description(format!("Do you want to save the changes you made to “{name}”?\n\nYour changes will be lost if you don't save them."))
+        .set_buttons(rfd::MessageButtons::YesNoCancelCustom("Save".into(), "Don't Save".into(), "Cancel".into()))
+        .show();
+    match answer {
+        rfd::MessageDialogResult::Custom(s) if s == "Save" => SaveChoice::Save,
+        rfd::MessageDialogResult::Custom(s) if s == "Don't Save" => SaveChoice::Discard,
+        rfd::MessageDialogResult::Yes => SaveChoice::Save,
+        rfd::MessageDialogResult::No => SaveChoice::Discard,
+        _ => SaveChoice::Cancel,
+    }
+}
+
 fn editor_id() -> Id {
     Id::unique("macdown-editor")
 }
@@ -297,8 +320,35 @@ impl App {
         if let Some(p) = rfd::FileDialog::new()
             .add_filter("Markdown", &["md", "markdown", "mdown", "txt"])
             .pick_file()
+            && self.confirm_discard()
         {
             self.open_path(p);
+        }
+    }
+
+    /// Whether it's OK to replace or close the current document. With
+    /// unsaved changes, asks Save / Don't Save / Cancel.
+    fn confirm_discard(&mut self) -> bool {
+        self.confirm_discard_with(ask_save_changes)
+    }
+
+    fn confirm_discard_with(&mut self, ask: impl FnOnce(&str) -> SaveChoice) -> bool {
+        if !self.dirty {
+            return true;
+        }
+        let name = self
+            .path
+            .as_deref()
+            .and_then(|p| p.file_name())
+            .map_or_else(|| "Untitled".to_owned(), |n| n.to_string_lossy().into_owned());
+        match ask(&name) {
+            SaveChoice::Save => {
+                self.save();
+                // A cancelled Save As leaves the document dirty: stay put.
+                !self.dirty
+            }
+            SaveChoice::Discard => true,
+            SaveChoice::Cancel => false,
         }
     }
 
@@ -584,7 +634,9 @@ impl App {
                         }
                     });
                 });
-                if let Some(p) = recent_pick {
+                if let Some(p) = recent_pick
+                    && self.confirm_discard()
+                {
                     self.open_path(p);
                 }
                 if ui.button(t.tr("Save")).clicked() {
@@ -722,6 +774,14 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // Window close button, File > Exit and the OS quit all arrive here.
+        if self.dirty && ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            if self.confirm_discard() {
+                self.dirty = false;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
         self.poll_requests(&ctx);
         self.apply_goto(&ctx);
 
@@ -908,5 +968,42 @@ mod tests {
         app.prefs.html_syntax_highlighting = false;
         app.text = "```cpp\nint x;\n```\n".into();
         assert!(!app.export_html().contains("Prism.languages"));
+    }
+
+    fn app_with(text: &str, dirty: bool, path: Option<PathBuf>) -> App {
+        let mut app = App::new(None, std::sync::mpsc::channel().1);
+        app.prefs = Preferences::default();
+        app.prefs_path = None; // never touch the real preferences file
+        app.text = text.into();
+        app.dirty = dirty;
+        app.path = path;
+        app
+    }
+
+    #[test]
+    fn clean_document_never_asks() {
+        let mut app = app_with("x", false, None);
+        assert!(app.confirm_discard_with(|_| panic!("must not ask")));
+    }
+
+    #[test]
+    fn cancel_keeps_the_document_and_discard_allows_closing() {
+        let mut app = app_with("x", true, Some("/tmp/a.md".into()));
+        assert!(!app.confirm_discard_with(|name| {
+            assert_eq!(name, "a.md");
+            SaveChoice::Cancel
+        }));
+        assert!(app.dirty);
+        assert!(app.confirm_discard_with(|_| SaveChoice::Discard));
+    }
+
+    #[test]
+    fn save_writes_the_file_then_allows_closing() {
+        let path = std::env::temp_dir().join(format!("macdown-rs-save-test-{}.md", std::process::id()));
+        let mut app = app_with("hello", true, Some(path.clone()));
+        assert!(app.confirm_discard_with(|_| SaveChoice::Save));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "hello");
+        assert!(!app.dirty);
+        let _ = std::fs::remove_file(&path);
     }
 }
