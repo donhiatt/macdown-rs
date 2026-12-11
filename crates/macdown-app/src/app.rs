@@ -600,7 +600,7 @@ impl App {
             .as_deref()
             .and_then(|p| p.file_name())
             .map_or("Untitled".into(), |n| n.to_string_lossy().into_owned());
-        format!("{name}{} — MacDown", if self.dirty { " •" } else { "" })
+        format!("{name}{} — MacDown-rs", if self.dirty { " •" } else { "" })
     }
 
     fn menu_bar(&mut self, ui: &mut egui::Ui) {
