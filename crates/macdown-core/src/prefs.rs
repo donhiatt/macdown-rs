@@ -6,7 +6,7 @@
 
 use crate::render::RenderOptions;
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FontInfo {
@@ -102,6 +102,22 @@ pub struct Preferences {
     pub update_includes_pre_releases: bool,
     pub suppresses_untitled_document_on_launch: bool,
     pub create_file_for_link_target: bool,
+
+    /// Most recently opened or saved files, newest first.
+    pub recent_files: Vec<PathBuf>,
+}
+
+/// How many files "Open Recent" remembers.
+pub const MAX_RECENT_FILES: usize = 10;
+
+impl Preferences {
+    /// Moves `path` to the front of the recent list, dropping duplicates and
+    /// anything past [`MAX_RECENT_FILES`].
+    pub fn add_recent(&mut self, path: &Path) {
+        self.recent_files.retain(|p| p != path);
+        self.recent_files.insert(0, path.to_path_buf());
+        self.recent_files.truncate(MAX_RECENT_FILES);
+    }
 }
 
 impl Default for Preferences {
@@ -160,6 +176,7 @@ impl Default for Preferences {
             update_includes_pre_releases: false,
             suppresses_untitled_document_on_launch: false,
             create_file_for_link_target: false,
+            recent_files: Vec::new(),
         }
     }
 }
@@ -214,6 +231,27 @@ impl Preferences {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn recent_files_are_deduped_newest_first_and_capped() {
+        let mut p = Preferences::default();
+        for i in 0..12 {
+            p.add_recent(Path::new(&format!("/d/{i}.md")));
+        }
+        assert_eq!(p.recent_files.len(), MAX_RECENT_FILES);
+        assert_eq!(p.recent_files[0], Path::new("/d/11.md"));
+        assert_eq!(p.recent_files[9], Path::new("/d/2.md"));
+        // Reopening an older file moves it to the front without duplicating.
+        p.add_recent(Path::new("/d/5.md"));
+        assert_eq!(p.recent_files[0], Path::new("/d/5.md"));
+        assert_eq!(p.recent_files.iter().filter(|f| *f == Path::new("/d/5.md")).count(), 1);
+        assert_eq!(p.recent_files.len(), MAX_RECENT_FILES);
+    }
+
+    #[test]
+    fn old_preference_files_load_without_recent_files() {
+        let p: Preferences = serde_json::from_str(r#"{"html_style_name":"X"}"#).unwrap();
+        assert!(p.recent_files.is_empty());
+    }
     use super::*;
 
     fn temp_path(name: &str) -> std::path::PathBuf {

@@ -253,6 +253,7 @@ impl App {
         match std::fs::read_to_string(&path) {
             Ok(t) => {
                 self.text = t;
+                self.remember(&path);
                 self.path = Some(path);
                 self.dirty = false;
                 self.status.clear();
@@ -265,6 +266,7 @@ impl App {
     fn save_to(&mut self, path: PathBuf) {
         match std::fs::write(&path, &self.text) {
             Ok(()) => {
+                self.remember(&path);
                 self.path = Some(path);
                 self.dirty = false;
                 self.status.clear();
@@ -298,6 +300,12 @@ impl App {
         {
             self.open_path(p);
         }
+    }
+
+    /// Adds `path` to the Open Recent list.
+    fn remember(&mut self, path: &std::path::Path) {
+        self.prefs.add_recent(path);
+        self.save_prefs();
     }
 
     fn save_prefs(&mut self) {
@@ -555,6 +563,29 @@ impl App {
                 if ui.button(t.tr("Open…")).clicked() {
                     self.open_dialog();
                     ui.close();
+                }
+                let mut recent_pick = None;
+                ui.add_enabled_ui(!self.prefs.recent_files.is_empty(), |ui| {
+                    ui.menu_button(t.tr("Open Recent"), |ui| {
+                        for path in &self.prefs.recent_files {
+                            let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+                            let exists = path.exists();
+                            let item = ui.add_enabled(exists, egui::Button::new(name)).on_hover_text(path.display().to_string());
+                            if item.clicked() {
+                                recent_pick = Some(path.clone());
+                                ui.close();
+                            }
+                        }
+                        ui.separator();
+                        if ui.button(t.tr("Clear Menu")).clicked() {
+                            self.prefs.recent_files.clear();
+                            prefs_changed = true;
+                            ui.close();
+                        }
+                    });
+                });
+                if let Some(p) = recent_pick {
+                    self.open_path(p);
                 }
                 if ui.button(t.tr("Save")).clicked() {
                     self.save();
