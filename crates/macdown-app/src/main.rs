@@ -1,6 +1,8 @@
 mod app;
 mod editor;
 mod instance;
+#[cfg(target_os = "macos")]
+mod macos_open;
 mod prefs_ui;
 mod preview;
 mod scrollsync;
@@ -58,12 +60,17 @@ fn main() -> eframe::Result {
             .with_min_inner_size([640.0, 400.0]),
         ..Default::default()
     };
+    let (tx, rx) = std::sync::mpsc::channel();
+    // Finder double-clicks and x-macdown:// links arrive as Apple Events.
+    #[cfg(target_os = "macos")]
+    macos_open::install(tx.clone());
     eframe::run_native(
         "MacDown",
         options,
         Box::new(move |cc| {
             editor::install_fonts(&cc.egui_ctx);
-            let (tx, rx) = std::sync::mpsc::channel();
+            #[cfg(target_os = "macos")]
+            macos_open::set_context(cc.egui_ctx.clone());
             if single {
                 let ctx = cc.egui_ctx.clone();
                 instance::listen(tx, move || ctx.request_repaint());
