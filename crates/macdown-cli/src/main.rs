@@ -1,4 +1,4 @@
-//! `macdown [FILE|URL]...` — opens files in the MacDown app.
+//! `macdown-rs [FILE|URL]...` — opens files in the MacDown-rs app.
 //!
 //! The app itself reuses a running window (single instance), so this only
 //! has to find and start it, then return immediately.
@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 #[derive(Parser)]
-#[command(version, about = "Open Markdown files in MacDown")]
+#[command(name = "macdown-rs", version, about = "Open Markdown files in MacDown-rs")]
 struct Cli {
     /// Files to open (created on save if they don't exist), or
     /// x-macdown://open?url=file:///path&line=N&column=N URLs.
@@ -31,7 +31,7 @@ fn main() -> ExitCode {
     match Command::new(&program).args(&cli.files).spawn() {
         Ok(_) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("macdown: couldn't start {}: {e}", program.display());
+            eprintln!("macdown-rs: couldn't start {}: {e}", program.display());
             ExitCode::FAILURE
         }
     }

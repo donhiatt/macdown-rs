@@ -12,7 +12,7 @@ out-dir = "dist"
 binaries-dir = "target/release"
 binaries = [
   { path = "macdown-app", main = true },
-  { path = "macdown" },
+  { path = "macdown-rs" },
 ]
 formats = ["app", "dmg", "nsis", "deb", "appimage"]
 

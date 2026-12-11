@@ -3,10 +3,10 @@ name = "macdown-cli"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
-description = "The `macdown` command: open Markdown files in MacDown"
+description = "The `macdown-rs` command: open Markdown files in MacDown-rs"
 
 [[bin]]
-name = "macdown"
+name = "macdown-rs"
 path = "src/main.rs"
 
 [dependencies]
