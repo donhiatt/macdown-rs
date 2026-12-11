@@ -9,13 +9,13 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 NAME="MacDown-rs"
-VERSION=$(grep -m1 '^version' crates/macdown-app/Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
+VERSION=$(grep -m1 '^version' crates/macdown-rs-app/Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
 OUT=dist
 APP="$OUT/$NAME.app"
 DMG="$OUT/$NAME-$VERSION.dmg"
 STAGE="$OUT/dmg-staging"
 
-for f in target/release/macdown-app target/release/macdown-rs; do
+for f in target/release/macdown-rs-app target/release/macdown-rs; do
   [ -x "$f" ] || { echo "missing $f; run: cargo build --release" >&2; exit 1; }
 done
 
@@ -23,7 +23,7 @@ rm -rf "$APP" "$STAGE" "$DMG" "$OUT/AppIcon.icns"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$STAGE"
 
 # Executables: the GUI, and the command-line launcher next to it.
-cp target/release/macdown-app target/release/macdown-rs "$APP/Contents/MacOS/"
+cp target/release/macdown-rs-app target/release/macdown-rs "$APP/Contents/MacOS/"
 
 # Icon and Info.plist.
 iconutil -c icns packaging/macos/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"

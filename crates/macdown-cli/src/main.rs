@@ -17,7 +17,7 @@ struct Cli {
 
 /// Where the app binary is expected: next to this executable.
 fn app_beside(exe: &Path) -> PathBuf {
-    let name = if cfg!(windows) { "macdown-app.exe" } else { "macdown-app" };
+    let name = if cfg!(windows) { "macdown-rs-app.exe" } else { "macdown-rs-app" };
     exe.with_file_name(name)
 }
 
@@ -28,7 +28,7 @@ fn main() -> ExitCode {
     let exe = std::env::current_exe().and_then(|p| p.canonicalize()).unwrap_or_default();
     let beside = app_beside(&exe);
     // Fall back to PATH so a packaged install with both on PATH works.
-    let program = if beside.exists() { beside } else { PathBuf::from("macdown-app") };
+    let program = if beside.exists() { beside } else { PathBuf::from("macdown-rs-app") };
 
     match Command::new(&program).args(&cli.files).spawn() {
         Ok(_) => ExitCode::SUCCESS,
@@ -47,6 +47,6 @@ mod tests {
     fn app_is_found_beside_the_cli() {
         let p = app_beside(Path::new("/opt/macdown/bin/macdown"));
         assert_eq!(p.parent(), Some(Path::new("/opt/macdown/bin")));
-        assert!(p.file_name().unwrap().to_string_lossy().starts_with("macdown-app"));
+        assert!(p.file_name().unwrap().to_string_lossy().starts_with("macdown-rs-app"));
     }
 }

@@ -172,10 +172,28 @@ fn load_theme(name: &str) -> Theme {
     Theme::parse(&text).0
 }
 
+/// Where preferences live. They moved from a "MacDown" folder when the app
+/// was renamed; an existing file is copied across once, and the old one is
+/// left alone.
+fn prefs_file() -> Option<PathBuf> {
+    let file = |name: &str| {
+        directories::ProjectDirs::from("app", name, name).map(|d| d.config_dir().join("preferences.json"))
+    };
+    let new = file("MacDown-rs")?;
+    if !new.exists()
+        && let Some(old) = file("MacDown")
+        && old.exists()
+        && let Some(dir) = new.parent()
+    {
+        let _ = std::fs::create_dir_all(dir);
+        let _ = std::fs::copy(&old, &new);
+    }
+    Some(new)
+}
+
 impl App {
     pub fn new(open: Option<OpenRequest>, requests: Receiver<OpenRequest>) -> Self {
-        let prefs_path = directories::ProjectDirs::from("app", "MacDown", "MacDown")
-            .map(|d| d.config_dir().join("preferences.json"));
+        let prefs_path = prefs_file();
         let (prefs, status) = match prefs_path.as_deref().map(Preferences::load) {
             Some(Ok(p)) => (p, String::new()),
             Some(Err(e)) => (Preferences::default(), format!("Couldn't read preferences: {e}")),

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/macdown-app", "crates/macdown-cli", "crates/macdown-core"]
+members = ["crates/macdown-rs-app", "crates/macdown-cli", "crates/macdown-core"]
 
 [workspace.package]
 edition = "2024"

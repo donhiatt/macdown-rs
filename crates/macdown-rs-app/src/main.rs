@@ -65,7 +65,7 @@ fn main() -> eframe::Result {
     #[cfg(target_os = "macos")]
     macos_open::install(tx.clone());
     eframe::run_native(
-        "MacDown",
+        "MacDown-rs",
         options,
         Box::new(move |cc| {
             editor::install_fonts(&cc.egui_ctx);

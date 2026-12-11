@@ -2795,30 +2795,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
-name = "macdown-app"
-version = "0.1.0"
-dependencies = [
- "arboard",
- "directories",
- "eframe",
- "gtk",
- "interprocess",
- "macdown-core",
- "mime_guess",
- "objc2 0.6.5",
- "objc2-foundation 0.3.2",
- "open",
- "percent-encoding",
- "rfd",
- "rust-embed",
- "serde",
- "serde_json",
- "sys-locale",
- "url",
- "wry",
-]
-
-[[package]]
 name = "macdown-cli"
 version = "0.1.0"
 dependencies = [
@@ -2840,6 +2816,30 @@ dependencies = [
  "thiserror 2.0.21",
  "unicode-general-category",
  "url",
+]
+
+[[package]]
+name = "macdown-rs-app"
+version = "0.1.0"
+dependencies = [
+ "arboard",
+ "directories",
+ "eframe",
+ "gtk",
+ "interprocess",
+ "macdown-core",
+ "mime_guess",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+ "open",
+ "percent-encoding",
+ "rfd",
+ "rust-embed",
+ "serde",
+ "serde_json",
+ "sys-locale",
+ "url",
+ "wry",
 ]
 
 [[package]]

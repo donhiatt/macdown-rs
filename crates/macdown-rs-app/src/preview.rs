@@ -333,7 +333,7 @@ mod tests {
     use super::*;
 
     fn tempdir(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("macdown-app-test-{}-{name}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("macdown-rs-app-test-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("img")).unwrap();
         d

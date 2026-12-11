@@ -39,7 +39,7 @@
 		</dict>
 	</array>
 	<key>CFBundleExecutable</key>
-	<string>macdown-app</string>
+	<string>macdown-rs-app</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
