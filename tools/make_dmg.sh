@@ -53,6 +53,8 @@ cp "$BIN/macdown-rs-app" "$BIN/macdown-rs" "$APP/Contents/MacOS/"
 iconutil -c icns packaging/macos/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
 sed "s/@VERSION@/$VERSION/g" packaging/macos/Info.plist > "$APP/Contents/Info.plist"
 
+cp packaging/macos/Credits.rtf "$APP/Contents/Resources/"
+
 codesign --force --deep -s - "$APP"
 codesign --verify --deep --strict "$APP"
 

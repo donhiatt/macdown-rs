@@ -36,6 +36,7 @@ const SHORTCUT_PREV_TAB: KeyboardShortcut =
 const SHORTCUT_SAVE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
 const SHORTCUT_PREFS: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Comma);
 const SHORTCUT_PRINT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::P);
+const MACDOWN_URL: &str = "https://github.com/MacDownApp/macdown";
 const FALLBACK_THEME: &str = "Tomorrow+";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,6 +157,7 @@ pub struct App {
     /// The bold face loaded (otherwise bold is just not rendered).
     bold_available: bool,
     prefs_open: bool,
+    about_open: bool,
     prefs_tab: prefs_ui::Tab,
     /// Latest layout and counts reported by the preview page.
     report: Option<Report>,
@@ -265,6 +267,7 @@ impl App {
             highlight_themes: list_highlight_themes(),
             bold_available: Resources::get("Fonts/Hack-Bold.ttf").is_some(),
             prefs_open: false,
+            about_open: false,
             prefs_tab: prefs_ui::Tab::default(),
             report: None,
             sent_scroll: None,
@@ -630,6 +633,34 @@ impl App {
         }
     }
 
+    /// Help > About: version, and credit to the MacDown this is based on.
+    fn about_window(&mut self, ctx: &egui::Context) {
+        if !self.about_open {
+            return;
+        }
+        let mut open = true;
+        egui::Window::new(self.catalog.tr("About MacDown-rs"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.heading("MacDown-rs");
+                    ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
+                    ui.add_space(8.0);
+                    ui.label("A Markdown editor with live preview,");
+                    ui.label("written in Rust for macOS, Windows and Linux.");
+                    ui.add_space(8.0);
+                    ui.label("Based on MacDown by Tzu-ping Chung:");
+                    ui.hyperlink_to(MACDOWN_URL, MACDOWN_URL);
+                    ui.add_space(8.0);
+                    ui.label("Released under the MIT License.");
+                });
+            });
+        self.about_open = open;
+    }
+
     fn title(&self) -> String {
         title_string(&self.docs[self.active].text).unwrap_or_default()
     }
@@ -941,6 +972,16 @@ impl App {
                     }
                 }
             });
+            ui.menu_button(t.tr("Help"), |ui| {
+                if ui.button(t.tr("About MacDown-rs")).clicked() {
+                    self.about_open = true;
+                    ui.close();
+                }
+                if ui.button(t.tr("MacDown on GitHub")).clicked() {
+                    ctx.open_url(egui::OpenUrl::new_tab(MACDOWN_URL));
+                    ui.close();
+                }
+            });
         });
         if let Some(cmd) = command {
             self.run_command(&ctx, cmd);
@@ -1118,7 +1159,8 @@ impl eframe::App for App {
             }
         }
         self.prefs_window(&ctx);
-        self.preview.set_visible(!ctx.any_popup_open() && !self.prefs_open);
+        self.about_window(&ctx);
+        self.preview.set_visible(!ctx.any_popup_open() && !self.prefs_open && !self.about_open);
         self.preview.sync();
 
         let title = self.window_title();
