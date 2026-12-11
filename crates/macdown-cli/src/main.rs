@@ -23,7 +23,9 @@ fn app_beside(exe: &Path) -> PathBuf {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let exe = std::env::current_exe().unwrap_or_default();
+    // Resolve symlinks (e.g. /usr/local/bin/macdown-rs -> the .app) so the app is
+    // found next to the real executable.
+    let exe = std::env::current_exe().and_then(|p| p.canonicalize()).unwrap_or_default();
     let beside = app_beside(&exe);
     // Fall back to PATH so a packaged install with both on PATH works.
     let program = if beside.exists() { beside } else { PathBuf::from("macdown-app") };
