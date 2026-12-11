@@ -17,7 +17,24 @@ pub fn spawn_new_instance(req: &OpenRequest) {
     }
 }
 
+/// Linux: wry's child webview only works on X11 and needs GTK initialised.
+/// Under Wayland we ask winit for XWayland by hiding the Wayland socket.
+#[cfg(target_os = "linux")]
+fn prepare_platform() {
+    if std::env::var_os("DISPLAY").is_some() {
+        // SAFETY: called first thing in main, before any other thread exists.
+        unsafe { std::env::remove_var("WAYLAND_DISPLAY") };
+    }
+    if let Err(e) = gtk::init() {
+        eprintln!("macdown: GTK init failed, the preview may be unavailable: {e}");
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn prepare_platform() {}
+
 fn main() -> eframe::Result {
+    prepare_platform();
     let cwd = std::env::current_dir().unwrap_or_default();
     let mut reqs: Vec<OpenRequest> =
         std::env::args().skip(1).filter_map(|a| OpenRequest::from_arg(&a, &cwd)).collect();

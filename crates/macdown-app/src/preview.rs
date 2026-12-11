@@ -166,6 +166,11 @@ impl Preview {
 
     /// Pushes pending content to the webview.
     pub fn sync(&mut self) {
+        // WebKitGTK is driven by the GTK main loop, which eframe doesn't run.
+        #[cfg(target_os = "linux")]
+        while gtk::events_pending() {
+            gtk::main_iteration_do(false);
+        }
         let (Some(wv), Some(wanted)) = (&self.webview, &self.wanted) else { return };
         if self.loaded_key.as_deref() != Some(wanted.shell_key.as_str()) {
             self.generation += 1;
