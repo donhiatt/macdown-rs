@@ -4,7 +4,7 @@
 //! something.
 
 use eframe::egui;
-use macdown_core::prefs::{Preferences, UnorderedListMarker};
+use macdown_core::{i18n::Catalog, prefs::{Preferences, UnorderedListMarker}};
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tab {
@@ -54,11 +54,11 @@ fn combo(ui: &mut egui::Ui, id: &str, label: &str, current: &mut String, options
 }
 
 /// Draws the tab strip and the active pane.
-pub fn show(ui: &mut egui::Ui, tab: &mut Tab, p: &mut Preferences, lists: &Lists) -> Changes {
+pub fn show(ui: &mut egui::Ui, tab: &mut Tab, p: &mut Preferences, lists: &Lists, t: &Catalog) -> Changes {
     let mut c = Changes::default();
     ui.horizontal(|ui| {
-        for (t, name) in Tab::ALL {
-            ui.selectable_value(tab, t, name);
+        for (tab_id, name) in Tab::ALL {
+            ui.selectable_value(tab, tab_id, t.tr(name));
         }
     });
     ui.separator();
@@ -66,78 +66,78 @@ pub fn show(ui: &mut egui::Ui, tab: &mut Tab, p: &mut Preferences, lists: &Lists
     let (mut edit, mut render) = (false, false);
     match *tab {
         Tab::General => {
-            check(ui, &mut p.markdown_manual_render, "Render only on request (manual render)", &mut render);
-            check(ui, &mut p.editor_sync_scrolling, "Synchronize editor and preview scrolling", &mut edit);
-            check(ui, &mut p.editor_show_word_count, "Show word count", &mut edit);
+            check(ui, &mut p.markdown_manual_render, t.tr("Render only on request (manual render)"), &mut render);
+            check(ui, &mut p.editor_sync_scrolling, t.tr("Synchronize editor and preview scrolling"), &mut edit);
+            check(ui, &mut p.editor_show_word_count, t.tr("Show word count"), &mut edit);
             ui.add_enabled_ui(p.editor_show_word_count, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label("Count");
+                    ui.label(t.tr("Count"));
                     for (i, name) in ["words", "characters", "characters without spaces"].iter().enumerate() {
-                        edit |= ui.radio_value(&mut p.editor_word_count_type, i as u8, *name).changed();
+                        edit |= ui.radio_value(&mut p.editor_word_count_type, i as u8, t.tr(name)).changed();
                     }
                 });
             });
         }
         Tab::Markdown => {
-            ui.label("Extensions");
+            ui.label(t.tr("Extensions"));
             for (label, flag) in [
-                ("Tables", &mut p.extension_tables),
-                ("Fenced code blocks", &mut p.extension_fenced_code),
-                ("Autolink", &mut p.extension_autolink),
-                ("Strikethrough", &mut p.extension_strikethrough),
-                ("Underline", &mut p.extension_underline),
-                ("Superscript", &mut p.extension_superscript),
-                ("Highlight", &mut p.extension_highlight),
-                ("Footnotes", &mut p.extension_footnotes),
-                ("SmartyPants", &mut p.extension_smarty_pants),
+                (t.tr("Tables"), &mut p.extension_tables),
+                (t.tr("Fenced code blocks"), &mut p.extension_fenced_code),
+                (t.tr("Autolink"), &mut p.extension_autolink),
+                (t.tr("Strikethrough"), &mut p.extension_strikethrough),
+                (t.tr("Underline"), &mut p.extension_underline),
+                (t.tr("Superscript"), &mut p.extension_superscript),
+                (t.tr("Highlight"), &mut p.extension_highlight),
+                (t.tr("Footnotes"), &mut p.extension_footnotes),
+                (t.tr("SmartyPants"), &mut p.extension_smarty_pants),
             ] {
                 check(ui, flag, label, &mut render);
             }
         }
         Tab::Editor => {
             ui.horizontal(|ui| {
-                ui.label("Font size");
+                ui.label(t.tr("Font size"));
                 edit |= ui.add(egui::Slider::new(&mut p.editor_base_font.size, 8.0..=36.0).suffix(" pt")).changed();
             });
-            if combo(ui, "theme", "Theme", &mut p.editor_style_name, lists.themes) {
+            if combo(ui, "theme", t.tr("Theme"), &mut p.editor_style_name, lists.themes) {
                 c.theme = true;
                 edit = true;
             }
             ui.separator();
             for (label, flag) in [
-                ("Auto-complete matching characters", &mut p.editor_complete_matching_characters),
-                ("Convert tabs to spaces", &mut p.editor_convert_tabs),
-                ("Continue lists and quotes on Enter", &mut p.editor_insert_prefix_in_block),
-                ("Auto-increment numbered lists", &mut p.editor_auto_increment_numbered_lists),
+                (t.tr("Auto-complete matching characters"), &mut p.editor_complete_matching_characters),
+                (t.tr("Convert tabs to spaces"), &mut p.editor_convert_tabs),
+                (t.tr("Continue lists and quotes on Enter"), &mut p.editor_insert_prefix_in_block),
+                (t.tr("Auto-increment numbered lists"), &mut p.editor_auto_increment_numbered_lists),
             ] {
                 check(ui, flag, label, &mut edit);
             }
             ui.horizontal(|ui| {
-                ui.label("Unordered list marker");
+                ui.label(t.tr("Unordered list marker"));
                 for (label, m) in [
                     ("*", UnorderedListMarker::Asterisk),
                     ("+", UnorderedListMarker::PlusSign),
                     ("-", UnorderedListMarker::MinusSign),
                 ] {
-                    edit |= ui.radio_value(&mut p.editor_unordered_list_marker, m, label).changed();
+                    edit |= ui.radio_value(&mut p.editor_unordered_list_marker, m, t.tr(label)).changed();
                 }
             });
         }
         Tab::Rendering => {
-            if combo(ui, "style", "Preview style", &mut p.html_style_name, lists.styles) {
+            if combo(ui, "style", t.tr("Preview style"), &mut p.html_style_name, lists.styles) {
                 render = true;
             }
             ui.separator();
             for (label, flag) in [
-                ("Task lists", &mut p.html_task_list),
-                ("Hard line breaks", &mut p.html_hard_wrap),
-                ("Math (MathJax)", &mut p.html_math_jax),
-                ("Detect front matter", &mut p.html_detect_front_matter),
-                ("Table of contents ([TOC])", &mut p.html_renders_toc),
-                ("Code block line numbers", &mut p.html_line_numbers),
-                ("Syntax highlighting", &mut p.html_syntax_highlighting),
-                ("Mermaid diagrams", &mut p.html_mermaid),
-                ("Graphviz diagrams", &mut p.html_graphviz),
+                (t.tr("Task lists"), &mut p.html_task_list),
+                (t.tr("Hard line breaks"), &mut p.html_hard_wrap),
+                (t.tr("Math (MathJax)"), &mut p.html_math_jax),
+                (t.tr("Detect front matter"), &mut p.html_detect_front_matter),
+                (t.tr("Table of contents ([TOC])"), &mut p.html_renders_toc),
+                (t.tr("Code block line numbers"), &mut p.html_line_numbers),
+                (t.tr("Syntax highlighting"), &mut p.html_syntax_highlighting),
+                (t.tr("Mermaid diagrams"), &mut p.html_mermaid),
+                (t.tr("Graphviz diagrams"), &mut p.html_graphviz),
             ] {
                 check(ui, flag, label, &mut render);
             }

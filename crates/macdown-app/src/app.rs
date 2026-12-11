@@ -1,5 +1,7 @@
 use crate::editor::{self, HighlightCache};
 use crate::prefs_ui;
+use macdown_core::i18n::{Catalog, Counted, pick_language};
+use std::rc::Rc;
 use crate::preview::{Preview, Report, Resources, res_url};
 use crate::scrollsync::{self, EditorMetrics, PreviewMetrics};
 use eframe::egui::{self, Id, Key, KeyboardShortcut, Modifiers};
@@ -89,6 +91,7 @@ pub struct App {
     requests: Option<Receiver<OpenRequest>>,
     /// Caret position (1-based line, column) to apply after opening.
     goto: Option<(usize, Option<usize>)>,
+    catalog: Rc<Catalog>,
     prefs_open: bool,
     prefs_tab: prefs_ui::Tab,
     /// Editor lines that map to preview headers/images (scroll sync).
@@ -105,6 +108,22 @@ fn list_resources(dir: &str, ext: &str) -> Vec<String> {
         .collect();
     v.sort();
     v
+}
+
+/// Loads the UI language: `MACDOWN_LANG` if set, else the OS preference.
+/// Missing languages and strings fall back to English.
+fn load_catalog() -> Catalog {
+    let available: Vec<String> = Resources::iter()
+        .filter_map(|p| p.strip_prefix("locales/")?.strip_suffix(".json").map(str::to_owned))
+        .collect();
+    let requested: Vec<String> = match std::env::var("MACDOWN_LANG") {
+        Ok(l) if !l.is_empty() => vec![l],
+        _ => sys_locale::get_locales().collect(),
+    };
+    pick_language(&requested, &available)
+        .and_then(|l| Resources::get(&format!("locales/{l}.json")))
+        .and_then(|f| Catalog::from_json(std::str::from_utf8(&f.data).ok()?))
+        .unwrap_or_default()
 }
 
 /// Loads a bundled editor theme, falling back to the default theme.
@@ -147,6 +166,7 @@ impl App {
             shown_title: String::new(),
             requests: None,
             goto: None,
+            catalog: Rc::new(load_catalog()),
             prefs_open: false,
             prefs_tab: prefs_ui::Tab::default(),
             anchors: Vec::new(),
@@ -329,8 +349,9 @@ impl App {
         let mut open = true;
         let mut changes = prefs_ui::Changes::default();
         let lists = prefs_ui::Lists { styles: &self.styles, themes: &self.theme_names };
-        egui::Window::new("Preferences").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
-            changes = prefs_ui::show(ui, &mut self.prefs_tab, &mut self.prefs, &lists);
+        let t = Rc::clone(&self.catalog);
+        egui::Window::new(t.tr("Preferences")).open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
+            changes = prefs_ui::show(ui, &mut self.prefs_tab, &mut self.prefs, &lists, &t);
         });
         self.prefs_open = open;
         if changes.theme {
@@ -396,9 +417,9 @@ impl App {
         }
         let r = self.report.as_ref()?;
         Some(match self.prefs.editor_word_count_type {
-            1 => format!("{} characters", r.characters),
-            2 => format!("{} characters (no spaces)", r.characters_no_spaces),
-            _ => format!("{} words", r.words),
+            1 => self.catalog.count(Counted::Characters, r.characters),
+            2 => self.catalog.count(Counted::CharactersNoSpaces, r.characters_no_spaces),
+            _ => self.catalog.count(Counted::Words, r.words),
         })
     }
 
@@ -455,45 +476,46 @@ impl App {
 
     fn menu_bar(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        let t = Rc::clone(&self.catalog);
         let (mut prefs_changed, mut rerender) = (false, false);
         let mut command = None;
         egui::MenuBar::new().ui(ui, |ui| {
-            ui.menu_button("File", |ui| {
-                if ui.button("Open…").clicked() {
+            ui.menu_button(t.tr("File"), |ui| {
+                if ui.button(t.tr("Open…")).clicked() {
                     self.open_dialog();
                     ui.close();
                 }
-                if ui.button("Save").clicked() {
+                if ui.button(t.tr("Save")).clicked() {
                     self.save();
                     ui.close();
                 }
-                if ui.button("Save As…").clicked() {
+                if ui.button(t.tr("Save As…")).clicked() {
                     self.save_as();
                     ui.close();
                 }
                 ui.separator();
-                if ui.button("Export HTML…").clicked() {
+                if ui.button(t.tr("Export HTML…")).clicked() {
                     self.export_html_dialog();
                     ui.close();
                 }
-                if ui.button("Copy HTML").clicked() {
+                if ui.button(t.tr("Copy HTML")).clicked() {
                     self.copy_html(&ctx);
                     ui.close();
                 }
-                if ui.add(egui::Button::new("Print / Save as PDF…").shortcut_text(ctx.format_shortcut(&SHORTCUT_PRINT))).clicked() {
+                if ui.add(egui::Button::new(t.tr("Print / Save as PDF…")).shortcut_text(ctx.format_shortcut(&SHORTCUT_PRINT))).clicked() {
                     self.print_preview();
                     ui.close();
                 }
                 ui.separator();
                 let sc = ctx.format_shortcut(&SHORTCUT_PREFS);
-                if ui.add(egui::Button::new("Preferences…").shortcut_text(sc)).clicked() {
+                if ui.add(egui::Button::new(t.tr("Preferences…")).shortcut_text(sc)).clicked() {
                     self.prefs_open = true;
                     ui.close();
                 }
             });
-            ui.menu_button("Format", |ui| {
+            ui.menu_button(t.tr("Format"), |ui| {
                 for entry in command_table() {
-                    let mut button = egui::Button::new(entry.label);
+                    let mut button = egui::Button::new(t.tr(entry.label));
                     if let Some(sc) = &entry.shortcut {
                         button = button.shortcut_text(ctx.format_shortcut(sc));
                     }
@@ -503,18 +525,18 @@ impl App {
                     }
                 }
             });
-            ui.menu_button("Editor", |ui| {
+            ui.menu_button(t.tr("Editor"), |ui| {
                 let p = &mut self.prefs;
                 for (label, flag) in [
-                    ("Auto-complete matching characters", &mut p.editor_complete_matching_characters),
-                    ("Convert tabs to spaces", &mut p.editor_convert_tabs),
-                    ("Continue lists and quotes on Enter", &mut p.editor_insert_prefix_in_block),
-                    ("Auto-increment numbered lists", &mut p.editor_auto_increment_numbered_lists),
+                    (t.tr("Auto-complete matching characters"), &mut p.editor_complete_matching_characters),
+                    (t.tr("Convert tabs to spaces"), &mut p.editor_convert_tabs),
+                    (t.tr("Continue lists and quotes on Enter"), &mut p.editor_insert_prefix_in_block),
+                    (t.tr("Auto-increment numbered lists"), &mut p.editor_auto_increment_numbered_lists),
                 ] {
                     prefs_changed |= ui.checkbox(flag, label).changed();
                 }
                 ui.separator();
-                ui.label("Unordered list marker");
+                ui.label(t.tr("Unordered list marker"));
                 for (label, m) in [
                     ("* asterisk", UnorderedListMarker::Asterisk),
                     ("+ plus", UnorderedListMarker::PlusSign),
@@ -526,7 +548,7 @@ impl App {
                     }
                 }
                 ui.separator();
-                ui.menu_button("Theme", |ui| {
+                ui.menu_button(t.tr("Theme"), |ui| {
                     for name in &self.theme_names {
                         if ui.radio(self.prefs.editor_style_name == *name, name).clicked() {
                             self.prefs.editor_style_name = name.clone();
@@ -537,38 +559,38 @@ impl App {
                     }
                 });
             });
-            ui.menu_button("Markdown", |ui| {
+            ui.menu_button(t.tr("Markdown"), |ui| {
                 let p = &mut self.prefs;
                 for (label, flag) in [
-                    ("Tables", &mut p.extension_tables),
-                    ("Autolink", &mut p.extension_autolink),
-                    ("Strikethrough", &mut p.extension_strikethrough),
-                    ("Underline", &mut p.extension_underline),
-                    ("Superscript", &mut p.extension_superscript),
-                    ("Highlight", &mut p.extension_highlight),
-                    ("Footnotes", &mut p.extension_footnotes),
-                    ("SmartyPants", &mut p.extension_smarty_pants),
+                    (t.tr("Tables"), &mut p.extension_tables),
+                    (t.tr("Autolink"), &mut p.extension_autolink),
+                    (t.tr("Strikethrough"), &mut p.extension_strikethrough),
+                    (t.tr("Underline"), &mut p.extension_underline),
+                    (t.tr("Superscript"), &mut p.extension_superscript),
+                    (t.tr("Highlight"), &mut p.extension_highlight),
+                    (t.tr("Footnotes"), &mut p.extension_footnotes),
+                    (t.tr("SmartyPants"), &mut p.extension_smarty_pants),
                 ] {
                     rerender |= ui.checkbox(flag, label).changed();
                 }
             });
-            ui.menu_button("Rendering", |ui| {
+            ui.menu_button(t.tr("Rendering"), |ui| {
                 let p = &mut self.prefs;
                 for (label, flag) in [
-                    ("Task lists", &mut p.html_task_list),
-                    ("Hard wrap", &mut p.html_hard_wrap),
-                    ("Math (MathJax)", &mut p.html_math_jax),
-                    ("Detect front matter", &mut p.html_detect_front_matter),
-                    ("Table of contents ([TOC])", &mut p.html_renders_toc),
-                    ("Code line numbers", &mut p.html_line_numbers),
-                    ("Syntax highlighting", &mut p.html_syntax_highlighting),
-                    ("Mermaid", &mut p.html_mermaid),
-                    ("Graphviz", &mut p.html_graphviz),
+                    (t.tr("Task lists"), &mut p.html_task_list),
+                    (t.tr("Hard wrap"), &mut p.html_hard_wrap),
+                    (t.tr("Math (MathJax)"), &mut p.html_math_jax),
+                    (t.tr("Detect front matter"), &mut p.html_detect_front_matter),
+                    (t.tr("Table of contents ([TOC])"), &mut p.html_renders_toc),
+                    (t.tr("Code line numbers"), &mut p.html_line_numbers),
+                    (t.tr("Syntax highlighting"), &mut p.html_syntax_highlighting),
+                    (t.tr("Mermaid"), &mut p.html_mermaid),
+                    (t.tr("Graphviz"), &mut p.html_graphviz),
                 ] {
                     rerender |= ui.checkbox(flag, label).changed();
                 }
             });
-            ui.menu_button("Style", |ui| {
+            ui.menu_button(t.tr("Style"), |ui| {
                 for s in &self.styles {
                     if ui.radio(self.prefs.html_style_name == *s, s).clicked() {
                         self.prefs.html_style_name = s.clone();
@@ -713,5 +735,25 @@ mod tests {
         assert!(html.contains("<style"), "styles inlined");
         assert!(html.contains("<h1"), "body rendered");
         assert!(!html.contains("macdown://") && !html.contains("macdown.localhost"), "no app-protocol URLs");
+    }
+
+    #[test]
+    fn every_bundled_locale_loads() {
+        let mut n = 0;
+        for p in Resources::iter().filter(|p| p.starts_with("locales/")) {
+            let f = Resources::get(&p).unwrap();
+            let c = Catalog::from_json(std::str::from_utf8(&f.data).unwrap());
+            assert!(c.is_some(), "{p} should parse");
+            n += 1;
+        }
+        assert!(n >= 15, "expected the generated locales, found {n}");
+    }
+
+    #[test]
+    fn french_translates_known_labels() {
+        let f = Resources::get("locales/fr.json").unwrap();
+        let c = Catalog::from_json(std::str::from_utf8(&f.data).unwrap()).unwrap();
+        assert_eq!(c.tr("Save As…"), "Enregistrer sous…");
+        assert_eq!(c.count(Counted::Words, 2), "2 mots");
     }
 }

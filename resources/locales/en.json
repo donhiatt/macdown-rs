@@ -1,0 +1,17 @@
+{
+ "plurals": {
+  "characters": [
+   "%@ character",
+   "%@ characters"
+  ],
+  "characters_no_spaces": [
+   "%@ character (no spaces)",
+   "%@ characters (no spaces)"
+  ],
+  "words": [
+   "%@ word",
+   "%@ words"
+  ]
+ },
+ "strings": {}
+}
