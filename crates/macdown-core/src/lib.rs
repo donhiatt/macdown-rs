@@ -8,8 +8,10 @@ pub mod color;
 mod color_names;
 pub mod frontmatter;
 pub mod page;
+pub mod prefs;
 pub mod render;
 pub mod text;
+pub mod util;
 
 pub use asset::{Asset, AssetKind, AssetOption, AssetSource};
 pub use color::Rgba;

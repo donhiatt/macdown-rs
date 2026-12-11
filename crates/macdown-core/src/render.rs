@@ -41,7 +41,8 @@ pub struct RenderOptions {
 }
 
 impl Default for RenderOptions {
-    /// MacDown's out-of-the-box defaults.
+    /// A friendly all-round set (GitHub-flavored features on). MacDown's
+    /// actual first-launch values live in `Preferences::default()`.
     fn default() -> Self {
         Self {
             autolink: true,
@@ -82,6 +83,24 @@ impl LanguageMap {
         }
         let f: File = serde_json::from_str(json)?;
         Ok(Self { aliases: f.aliases, requires: HashMap::new() })
+    }
+
+    /// Fills `requires` from Prism's `components.js` (`components.languages`),
+    /// where each language's `require` is a string or an array of strings.
+    pub fn with_prism_components(mut self, components: &serde_json::Value) -> Self {
+        if let Some(langs) = components.get("languages").and_then(|l| l.as_object()) {
+            for (name, info) in langs {
+                let reqs: Vec<String> = match info.get("require") {
+                    Some(serde_json::Value::String(s)) => vec![s.clone()],
+                    Some(serde_json::Value::Array(a)) => {
+                        a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()
+                    }
+                    _ => continue,
+                };
+                self.requires.insert(name.clone(), reqs);
+            }
+        }
+        self
     }
 
     /// Moves `lang` to the root of the dependency list, then does the same for
@@ -269,11 +288,11 @@ fn enable_checkboxes(html: &str) -> String {
 pub fn render_markdown(text: &str, opts: &RenderOptions, langs: &LanguageMap) -> RenderOutput {
     let mut front = String::new();
     let mut body = text;
-    if opts.detect_front_matter {
-        if let Some((value, offset)) = frontmatter::parse(text) {
-            front = frontmatter::html_table(&value);
-            body = &text[offset..];
-        }
+    if opts.detect_front_matter
+        && let Some((value, offset)) = frontmatter::parse(text)
+    {
+        front = frontmatter::html_table(&value);
+        body = &text[offset..];
     }
 
     let copts = comrak_options(opts);
@@ -428,10 +447,31 @@ mod tests {
     }
 
     #[test]
-    fn demo_document_renders() {
+    fn prism_components_supply_dependencies() {
+        let code = r#"var components = { "languages": { "cpp": { "require": "c" },
+            "php": { "require": ["markup", "clike"] }, "c": {} } };"#;
+        let comps = crate::util::get_object_from_javascript(code, "components").unwrap();
+        let map = LanguageMap::default().with_prism_components(&comps);
+        let out = render_markdown("```php\n1\n```\n", &RenderOptions::default(), &map);
+        assert_eq!(out.languages, ["clike", "markup", "php"]);
+        assert_eq!(map.requires["cpp"], ["c"]);
+    }
+
+    /// Regression snapshot of the full demo document. Regenerate after an
+    /// intentional output change with `UPDATE_SNAPSHOTS=1 cargo test`.
+    #[test]
+    fn demo_document_snapshot() {
         let md = include_str!("../../../assets/demo.md");
-        let out = render(md, &RenderOptions::default());
-        assert!(out.html.len() > 500);
-        assert!(out.html.contains("<h1"));
+        let o = RenderOptions { math: true, highlight: true, superscript: true, toc: true, ..Default::default() };
+        let out = render(md, &o).html;
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots/demo.html");
+        if std::env::var_os("UPDATE_SNAPSHOTS").is_some() {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, &out).unwrap();
+        }
+        let expected = std::fs::read_to_string(&path)
+            .expect("missing snapshot; run with UPDATE_SNAPSHOTS=1");
+        assert_eq!(out, expected, "demo.md output changed");
+        assert!(out.contains("<h1"));
     }
 }
