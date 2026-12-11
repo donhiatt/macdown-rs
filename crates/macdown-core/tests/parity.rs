@@ -47,7 +47,7 @@ fn demo_matches_macdown_exactly() {
 /// This only guards against the gap getting wider; see docs/parity.md.
 #[test]
 fn help_stays_close_to_macdown() {
-    let md = include_str!("../../../resources/help.md");
+    let md = include_str!("golden/help.md");
     let reference = include_str!("golden/help.ref.html");
     let diff = missing(reference, &ours(md));
     assert!(diff.len() <= 60, "{} reference lines differ (was ~55):\n{}", diff.len(), diff.join("\n"));

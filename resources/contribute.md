@@ -1,12 +1,12 @@
-# Contributing to MacDown
+# Contributing to MacDown-rs
 
-MacDown is open source and is a volunteer effort. This means that it depends on people to give some of their free time to improve it and make it even better.
+MacDown-rs is open source and is a volunteer effort. This means that it depends on people to give some of their free time to improve it and make it even better.
 
 If you are reading this, then you are probably curious or want to contribute in some way. Read on to see how you can do so.
 
 ## Getting the Source Code
 
-MacDown is hosted on GitHub:
+MacDown-rs is hosted on GitHub:
 
 https://github.com/MacDownApp/macdown
 
@@ -28,5 +28,5 @@ Join the room, introduce yourself and find out how you can help out.
 
 ## License
 
-MacDown is released under the terms of MIT License. For more details take a look at the [README](https://github.com/MacDownApp/macdown/blob/master/README.md).
+MacDown-rs is released under the terms of MIT License. For more details take a look at the [README](https://github.com/MacDownApp/macdown/blob/master/README.md).
 

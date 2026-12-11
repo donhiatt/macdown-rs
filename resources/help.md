@@ -1,8 +1,8 @@
-# MacDown
+# MacDown-rs
 
-![MacDown logo](https://macdown.uranusjr.com/static/images/logo-160.png)
+![MacDown-rs logo](https://macdown.uranusjr.com/static/images/logo-160.png)
 
-Hello there! I’m **MacDown**, the open source Markdown editor for OS X.
+Hello there! I’m **MacDown-rs**, the open source Markdown editor for MacOS, Windows, and Linux.
 
 Let me introduce myself.
 
@@ -12,9 +12,9 @@ Let me introduce myself.
 
 **Markdown** is a plain text formatting syntax created by John Gruber, aiming to provide a easy-to-read and feasible markup. The original Markdown syntax specification can be found [here](https://daringfireball.net/projects/markdown/syntax).
 
-**MacDown** is created as a simple-to-use editor for Markdown documents. I render your Markdown contents real-time into HTML, and display them in a preview panel.
+**MacDown-rs** is created as a simple-to-use editor for Markdown documents. I render your Markdown contents real-time into HTML, and display them in a preview panel.
 
-![MacDown Screenshot](https://d.pr/i/10UGP+)
+![MacDown-rs Screenshot](https://d.pr/i/10UGP+)
 
 I support all the original Markdown syntaxes. But I can do so much more! Various popular but non-standard syntaxes can be turned on/off from the [**Markdown** preference pane](#markdown-pane).
 
@@ -329,7 +329,7 @@ I offer auto-completion and other functions to ease your editing experience. If 
 
 ## Hidden preference
 
-You can see the HTML behind a preview by enabling the OS X built-in WebKit developer tools for MacDown in a terminal window:
+You can see the HTML behind a preview by enabling the OS X built-in WebKit developer tools for MacDown-rs in a terminal window:
 
 ```
 defaults write com.uranusjr.macdown WebKitDeveloperExtras -bool true
