@@ -80,7 +80,7 @@ started.
 ## State
 
 Verified on macOS only (arm64 host; Intel slice ran under Rosetta). Not yet
-verified: Linux and Windows builds, the CI workflow (never run, no git remote),
+verified: Linux and Windows builds, the CI workflow (never run; the remote is `origin`, github.com/donhiatt/macdown-rs, private),
 `Packager.toml`, visual details I cannot see.
 
 Open items:
