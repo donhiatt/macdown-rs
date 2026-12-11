@@ -1,6 +1,7 @@
 mod app;
 mod editor;
 mod preview;
+mod scrollsync;
 
 fn main() -> eframe::Result {
     let open = std::env::args_os().nth(1).map(std::path::PathBuf::from);

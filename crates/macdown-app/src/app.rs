@@ -1,8 +1,10 @@
 use crate::editor::{self, HighlightCache};
-use crate::preview::{Preview, Resources, res_url};
+use crate::preview::{Preview, Report, Resources, res_url};
+use crate::scrollsync::{self, EditorMetrics, PreviewMetrics};
 use eframe::egui::{self, Id, Key, KeyboardShortcut, Modifiers};
 use macdown_core::{
     Asset, AssetKind, AssetOption, AssetSource,
+    anchors::{Anchor, anchors},
     asset::{TYPE_CSS, TYPE_JAVASCRIPT, TYPE_MATHJAX_CONFIG},
     command::Command,
     page::{DEFAULT_TEMPLATE, render_page},
@@ -79,6 +81,12 @@ pub struct App {
     languages: LanguageMap,
     status: String,
     shown_title: String,
+    /// Editor lines that map to preview headers/images (scroll sync).
+    anchors: Vec<Anchor>,
+    /// Latest layout and counts reported by the preview page.
+    report: Option<Report>,
+    /// Last scroll position pushed to the preview; `None` forces a resend.
+    sent_scroll: Option<f32>,
 }
 
 fn list_resources(dir: &str, ext: &str) -> Vec<String> {
@@ -127,6 +135,9 @@ impl App {
             languages,
             status,
             shown_title: String::new(),
+            anchors: Vec::new(),
+            report: None,
+            sent_scroll: None,
         };
         match open {
             Some(p) => app.open_path(p),
@@ -200,6 +211,7 @@ impl App {
 
     fn text_changed(&mut self) {
         self.dirty = true;
+        self.anchors = anchors(&self.text);
         self.render_at = Some(Instant::now() + RENDER_DEBOUNCE);
     }
 
@@ -242,7 +254,42 @@ impl App {
         (styles, scripts)
     }
 
+    /// Status-bar text for the word/character count, if enabled.
+    fn count_label(&self) -> Option<String> {
+        if !self.prefs.editor_show_word_count {
+            return None;
+        }
+        let r = self.report.as_ref()?;
+        Some(match self.prefs.editor_word_count_type {
+            1 => format!("{} characters", r.characters),
+            2 => format!("{} characters (no spaces)", r.characters_no_spaces),
+            _ => format!("{} words", r.words),
+        })
+    }
+
+    /// Scrolls the preview to match the editor (see `scrollsync`).
+    fn sync_scroll(&mut self, header_ys: Vec<f32>, content_h: f32, visible_h: f32, scroll_y: f32) {
+        if !self.prefs.editor_sync_scrolling {
+            return;
+        }
+        let Some(report) = &self.report else { return };
+        let ys = scrollsync::filter_header_ys(header_ys, content_h, visible_h);
+        let target = scrollsync::preview_scroll_y(
+            &EditorMetrics { header_ys: &ys, content_height: content_h, visible_height: visible_h, scroll_y },
+            &PreviewMetrics {
+                header_ys: &report.headers,
+                content_height: report.content_height,
+                visible_height: report.visible_height,
+            },
+        );
+        if self.sent_scroll.is_none_or(|s| (s - target).abs() >= 1.0) {
+            self.preview.scroll_to(target);
+            self.sent_scroll = Some(target);
+        }
+    }
+
     fn render(&mut self) {
+        self.anchors = anchors(&self.text);
         let out = render_markdown(&self.text, &self.prefs.render_options(), &self.languages);
         let (styles, scripts) = self.assets();
 
@@ -409,8 +456,17 @@ impl eframe::App for App {
 
         egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
 
-        if !self.status.is_empty() || self.preview.error().is_some() {
+        if let Some(r) = self.preview.take_report() {
+            self.report = Some(r);
+            self.sent_scroll = None;
+        }
+        let counts = self.count_label();
+
+        if !self.status.is_empty() || self.preview.error().is_some() || counts.is_some() {
             egui::Panel::bottom("status").show(ui, |ui| {
+                if let Some(c) = &counts {
+                    ui.label(c);
+                }
                 if let Some(e) = self.preview.error() {
                     ui.colored_label(ui.visuals().error_fg_color, format!("Preview unavailable: {e}"));
                 }
@@ -435,7 +491,8 @@ impl eframe::App for App {
             };
 
             let mut typed = false;
-            egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
+            let mut header_ys = Vec::new();
+            let area = egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
                 let editor = egui::TextEdit::multiline(&mut self.text)
                     .id(editor_id())
                     .layouter(&mut layouter)
@@ -443,16 +500,19 @@ impl eframe::App for App {
                     .desired_rows(40)
                     .lock_focus(true)
                     .frame(egui::Frame::NONE);
-                typed = ui.add_sized(ui.available_size(), editor).changed();
+                let out = editor.show(ui);
+                typed = out.response.changed();
+                header_ys = scrollsync::editor_header_ys(&out.galley, &self.anchors);
             });
             if typed || keys_changed {
                 self.text_changed();
             }
+            self.sync_scroll(header_ys, area.content_size.y, area.inner_rect.height(), area.state.clamped_offset().y);
         });
 
         egui::CentralPanel::default().show(ui, |ui| {
             let rect = ui.available_rect_before_wrap();
-            self.preview.layout(frame, rect);
+            self.preview.layout(&ctx, frame, rect);
         });
 
         // Debounced render, then push to the webview.

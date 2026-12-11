@@ -3,6 +3,7 @@
 //!
 //! This crate has no GUI dependencies so it can be tested everywhere.
 
+pub mod anchors;
 pub mod asset;
 pub mod color;
 pub mod command;

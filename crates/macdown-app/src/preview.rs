@@ -47,6 +47,29 @@ pub fn res_url(path: &str) -> String {
     format!("{}/res/{}", origin(), encoded.join("/"))
 }
 
+/// Layout and text statistics reported by the page (see `preview.js`).
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
+pub struct Report {
+    pub headers: Vec<f32>,
+    pub content_height: f32,
+    pub visible_height: f32,
+    pub words: usize,
+    pub characters: usize,
+    pub characters_no_spaces: usize,
+}
+
+impl Report {
+    fn parse(json: &str) -> Option<Self> {
+        let mut r: Report = serde_json::from_str(json).ok()?;
+        // Never trust the page with NaN/inf; they would poison scroll math.
+        r.headers.retain(|y| y.is_finite());
+        if !r.content_height.is_finite() || !r.visible_height.is_finite() {
+            return None;
+        }
+        Some(r)
+    }
+}
+
 #[derive(Default)]
 struct Shared {
     page: String,
@@ -71,6 +94,7 @@ pub struct Preview {
     bounds: Option<Rect>,
     visible: bool,
     error: Option<String>,
+    inbox: Arc<Mutex<Option<Report>>>,
 }
 
 impl Default for Preview {
@@ -84,6 +108,7 @@ impl Default for Preview {
             bounds: None,
             visible: true,
             error: None,
+            inbox: Arc::default(),
         }
     }
 }
@@ -107,13 +132,13 @@ impl Preview {
 
     /// Places the webview over `rect` (egui points = logical pixels),
     /// creating it on first use. `frame` supplies the parent window handle.
-    pub fn layout(&mut self, frame: &eframe::Frame, rect: egui::Rect) {
+    pub fn layout(&mut self, ctx: &egui::Context, frame: &eframe::Frame, rect: egui::Rect) {
         let bounds = Rect {
             position: LogicalPosition::new(rect.min.x as f64, rect.min.y as f64).into(),
             size: LogicalSize::new(rect.width().max(1.0) as f64, rect.height().max(1.0) as f64).into(),
         };
         if self.webview.is_none() && self.error.is_none() {
-            match self.create(frame, bounds) {
+            match self.create(ctx, frame, bounds) {
                 Ok(wv) => {
                     self.webview = Some(wv);
                     self.loaded_key = None;
@@ -155,7 +180,8 @@ impl Preview {
                 "(function(){{var e=document.getElementById('md-body');if(!e)return;\
                  e.innerHTML={body};\
                  if(window.Prism&&Prism.highlightAllUnder)Prism.highlightAllUnder(e);\
-                 if(window.MathJax&&MathJax.Hub)MathJax.Hub.Queue(['Typeset',MathJax.Hub,e]);}})();"
+                 if(window.MathJax&&MathJax.Hub)MathJax.Hub.Queue(['Typeset',MathJax.Hub,e]);\
+                 if(window.__md)__md.report();}})();"
             );
             if wv.evaluate_script(&js).is_ok() {
                 self.wanted = None;
@@ -168,9 +194,32 @@ impl Preview {
         self.error.as_deref()
     }
 
-    fn create(&self, frame: &eframe::Frame, bounds: Rect) -> wry::Result<WebView> {
+    /// Latest layout/count report from the page, if a new one arrived.
+    pub fn take_report(&mut self) -> Option<Report> {
+        self.inbox.lock().unwrap().take()
+    }
+
+    pub fn scroll_to(&self, y: f32) {
+        if let Some(wv) = &self.webview {
+            let _ = wv.evaluate_script(&format!("window.__md&&__md.scrollTo({})", y.round()));
+        }
+    }
+
+    fn create(&self, ctx: &egui::Context, frame: &eframe::Frame, bounds: Rect) -> wry::Result<WebView> {
         let shared = Arc::clone(&self.shared);
+        let inbox = Arc::clone(&self.inbox);
+        let ctx = ctx.clone();
         WebViewBuilder::new()
+            .with_initialization_script(include_str!("preview.js"))
+            .with_ipc_handler(move |req| {
+                if std::env::var_os("MACDOWN_LOG_REQUESTS").is_some() {
+                    eprintln!("[preview] ipc {}", req.body().chars().take(200).collect::<String>());
+                }
+                if let Some(r) = Report::parse(req.body()) {
+                    *inbox.lock().unwrap() = Some(r);
+                    ctx.request_repaint();
+                }
+            })
             .with_custom_protocol(SCHEME.into(), move |_id, req| respond(&shared, req))
             .with_url(format!("{}/preview.html?v=0", origin()))
             .with_bounds(bounds)
@@ -259,6 +308,15 @@ fn read_within(dir: &Path, url_path: &str) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn report_parses_and_rejects_garbage() {
+        let ok = r#"{"headers":[1.5,20],"content_height":900,"visible_height":400,"words":3,"characters":10,"characters_no_spaces":8}"#;
+        let r = super::Report::parse(ok).unwrap();
+        assert_eq!((r.headers.len(), r.words), (2, 3));
+        assert!(super::Report::parse("{}").is_none());
+        assert!(super::Report::parse("nope").is_none());
+    }
+
     use super::*;
 
     fn tempdir(name: &str) -> PathBuf {
