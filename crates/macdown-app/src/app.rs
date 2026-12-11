@@ -774,6 +774,14 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // Cmd+Q bypasses the window; macOS asks us via the app delegate.
+        #[cfg(target_os = "macos")]
+        {
+            crate::macos_open::set_dirty(self.dirty);
+            if crate::macos_open::take_quit_request() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
         // Window close button, File > Exit and the OS quit all arrive here.
         if self.dirty && ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);

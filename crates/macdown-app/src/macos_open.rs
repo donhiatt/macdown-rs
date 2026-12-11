@@ -9,6 +9,7 @@ use objc2::runtime::AnyObject;
 use objc2::runtime::{AnyClass, Sel};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_foundation::{NSAppleEventDescriptor, NSAppleEventManager, NSObject, NSString};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::sync::mpsc::Sender;
 
@@ -105,6 +106,38 @@ extern "C-unwind" fn open_urls(_this: &AnyObject, _cmd: Sel, _app: &AnyObject, u
     submit(reqs);
 }
 
+/// Whether the document has unsaved changes; kept current by the app.
+static DIRTY: AtomicBool = AtomicBool::new(false);
+/// Set when Cmd+Q (or Dock ▸ Quit) was refused because of unsaved changes.
+static QUIT_ASKED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_dirty(dirty: bool) {
+    DIRTY.store(dirty, Ordering::Relaxed);
+}
+
+/// `true` once per refused quit; the app should then run its usual close
+/// flow, which asks about saving.
+pub fn take_quit_request() -> bool {
+    QUIT_ASKED.swap(false, Ordering::Relaxed)
+}
+
+/// `-applicationShouldTerminate:`. The default Quit item calls
+/// `[NSApp terminate:]`, which would exit without the window ever seeing a
+/// close request, so unsaved changes would be lost. With changes, refuse and
+/// let the app ask; otherwise quit as usual.
+extern "C-unwind" fn should_terminate(_this: &AnyObject, _cmd: Sel, _app: &AnyObject) -> usize {
+    const TERMINATE_CANCEL: usize = 0;
+    const TERMINATE_NOW: usize = 1;
+    if !DIRTY.load(Ordering::Relaxed) {
+        return TERMINATE_NOW;
+    }
+    QUIT_ASKED.store(true, Ordering::Relaxed);
+    if let Some(ctx) = SINK.get().and_then(|s| s.ctx.get()) {
+        ctx.request_repaint();
+    }
+    TERMINATE_CANCEL
+}
+
 /// Hooks Finder's open event and `x-macdown://` links. Runs when AppKit is
 /// about to finish launching: after winit has set its app delegate, and
 /// before AppKit delivers the launch-time open event.
@@ -117,8 +150,12 @@ fn register(handler: &OpenHandler) {
         let imp: objc2::runtime::Imp = unsafe {
             std::mem::transmute::<extern "C-unwind" fn(&AnyObject, Sel, &AnyObject, &AnyObject), unsafe extern "C-unwind" fn()>(open_urls)
         };
+        let term: objc2::runtime::Imp = unsafe {
+            std::mem::transmute::<extern "C-unwind" fn(&AnyObject, Sel, &AnyObject) -> usize, unsafe extern "C-unwind" fn()>(should_terminate)
+        };
         unsafe {
             objc2::ffi::class_addMethod(cls, sel!(application:openURLs:), imp, c"v@:@@".as_ptr());
+            objc2::ffi::class_addMethod(cls, sel!(applicationShouldTerminate:), term, c"Q@:@".as_ptr());
         }
     }
 
