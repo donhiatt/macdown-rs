@@ -12,9 +12,10 @@ use macdown_core::{
     asset::{TYPE_CSS, TYPE_JAVASCRIPT, TYPE_MATHJAX_CONFIG},
     command::Command,
     page::{DEFAULT_TEMPLATE, render_page},
-    prefs::{Preferences, UnorderedListMarker},
+    prefs::{CodeBlockAccessory, Preferences, UnorderedListMarker},
     render::{LanguageMap, render_markdown},
     text::title_string,
+    util::get_object_from_javascript,
     theme::Theme,
 };
 use std::path::PathBuf;
@@ -145,9 +146,15 @@ impl App {
             None => (Preferences::default(), String::new()),
         };
 
-        let languages = Resources::get("syntax_highlighting.json")
+        let mut languages = Resources::get("syntax_highlighting.json")
             .and_then(|f| LanguageMap::from_aliases_json(std::str::from_utf8(&f.data).ok()?).ok())
             .unwrap_or_default();
+        // Prism's own dependency table (e.g. cpp needs c).
+        if let Some(f) = Resources::get("Prism/components.js")
+            && let Some(comps) = get_object_from_javascript(&String::from_utf8_lossy(&f.data), "components")
+        {
+            languages = languages.with_prism_components(&comps);
+        }
 
         let mut app = Self {
             theme: load_theme(&prefs.editor_style_name),
@@ -301,7 +308,7 @@ impl App {
     /// Stylesheets and scripts for the page, per the current preferences.
     /// Styles and scripts for the page. With `export`, bundled files are
     /// inlined so the result doesn't depend on the `macdown://` protocol.
-    fn assets(&self, export: bool) -> (Vec<Asset>, Vec<Asset>) {
+    fn assets(&self, export: bool, languages: &[String]) -> (Vec<Asset>, Vec<Asset>) {
         let source = |p: &str| {
             if export && let Some(f) = Resources::get(p) {
                 AssetSource::Inline(String::from_utf8_lossy(&f.data).into_owned())
@@ -317,6 +324,9 @@ impl App {
         styles.push(css(&format!("Styles/{}.css", p.html_style_name)));
         if p.html_task_list {
             scripts.push(js("Extensions/tasklist.js"));
+        }
+        if p.html_syntax_highlighting {
+            self.prism_assets(&css, &js, languages, &mut styles, &mut scripts);
         }
         // As in MacDown, diagrams are gated on syntax highlighting being on.
         if p.html_syntax_highlighting {
@@ -338,6 +348,52 @@ impl App {
             scripts.push(Asset::remote_script(MATHJAX_CDN));
         }
         (styles, scripts)
+    }
+
+    /// Prism: theme, core, one script per language used (plus `-extras`),
+    /// and the optional line-number / language-label plugins. Mirrors
+    /// `prismStylesheets` / `prismScripts` in MPRenderer.m.
+    fn prism_assets(
+        &self,
+        css: &dyn Fn(&str) -> Asset,
+        js: &dyn Fn(&str) -> Asset,
+        languages: &[String],
+        styles: &mut Vec<Asset>,
+        scripts: &mut Vec<Asset>,
+    ) {
+        let p = &self.prefs;
+        let exists = |path: &str| Resources::get(path).is_some();
+        let theme = format!("Prism/themes/prism-{}.css", p.html_highlighting_theme_name.to_lowercase());
+        styles.push(css(if exists(&theme) { &theme } else { "Prism/themes/prism.css" }));
+        let labels = p.html_code_block_accessory == CodeBlockAccessory::LanguageName;
+        if p.html_line_numbers {
+            styles.push(css("Prism/plugins/line-numbers/prism-line-numbers.css"));
+        }
+        if labels {
+            styles.push(css("Prism/plugins/toolbar/prism-toolbar.css"));
+        }
+
+        scripts.push(js("Prism/components/prism-core.min.js"));
+        for lang in languages {
+            let lang = lang.to_lowercase();
+            // Names come from user documents; keep them to plain identifiers.
+            if !lang.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+                continue;
+            }
+            for name in [format!("prism-{lang}"), format!("prism-{lang}-extras")] {
+                let path = format!("Prism/components/{name}.min.js");
+                if exists(&path) {
+                    scripts.push(js(&path));
+                }
+            }
+        }
+        if p.html_line_numbers {
+            scripts.push(js("Prism/plugins/line-numbers/prism-line-numbers.min.js"));
+        }
+        if labels {
+            scripts.push(js("Prism/plugins/toolbar/prism-toolbar.min.js"));
+            scripts.push(js("Prism/plugins/show-language/prism-show-language.min.js"));
+        }
     }
 
     /// The preferences window. The native preview draws above egui, so the
@@ -372,7 +428,7 @@ impl App {
     /// A standalone HTML document (styles and bundled scripts inlined).
     fn export_html(&self) -> String {
         let out = render_markdown(&self.text, &self.prefs.render_options(), &self.languages);
-        let (styles, scripts) = self.assets(true);
+        let (styles, scripts) = self.assets(true, &out.languages);
         let body = format!("<div id=\"md-body\">{}</div>", out.html);
         render_page(
             DEFAULT_TEMPLATE, &self.title(), &body, &styles, AssetOption::Embedded, &scripts, AssetOption::Embedded,
@@ -447,7 +503,7 @@ impl App {
     fn render(&mut self) {
         self.anchors = anchors(&self.text);
         let out = render_markdown(&self.text, &self.prefs.render_options(), &self.languages);
-        let (styles, scripts) = self.assets(false);
+        let (styles, scripts) = self.assets(false, &out.languages);
 
         let tags = |a: &[Asset]| -> String {
             a.iter().filter_map(|a| a.html(AssetOption::FullLink)).collect::<Vec<_>>().join("\n")
@@ -755,5 +811,27 @@ mod tests {
         let c = Catalog::from_json(std::str::from_utf8(&f.data).unwrap()).unwrap();
         assert_eq!(c.tr("Save As…"), "Enregistrer sous…");
         assert_eq!(c.count(Counted::Words, 2), "2 mots");
+    }
+
+    #[test]
+    fn highlighting_embeds_prism_for_used_languages_only() {
+        let mut app = App::new(None, std::sync::mpsc::channel().1);
+        app.prefs = Preferences::default();
+        app.prefs.html_syntax_highlighting = true;
+        app.text = "```cpp\nint x;\n```\n".into();
+        let html = app.export_html();
+        assert!(html.contains("alignas"), "cpp grammar");
+        assert!(html.contains("Prism.languages.c=Prism.languages.extend"), "cpp depends on c");
+        assert!(!html.contains("Prism.languages.rust"), "unused languages are not loaded");
+        assert!(!html.contains("macdown://"));
+    }
+
+    #[test]
+    fn highlighting_off_loads_no_prism() {
+        let mut app = App::new(None, std::sync::mpsc::channel().1);
+        app.prefs = Preferences::default();
+        app.prefs.html_syntax_highlighting = false;
+        app.text = "```cpp\nint x;\n```\n".into();
+        assert!(!app.export_html().contains("Prism.languages"));
     }
 }
