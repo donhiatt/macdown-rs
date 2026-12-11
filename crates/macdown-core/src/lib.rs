@@ -5,6 +5,7 @@
 
 pub mod asset;
 pub mod color;
+pub mod command;
 pub mod edit;
 mod color_names;
 pub mod frontmatter;

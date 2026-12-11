@@ -1,12 +1,15 @@
+use crate::editor::{self, HighlightCache};
 use crate::preview::{Preview, Resources, res_url};
-use eframe::egui::{self, Key, KeyboardShortcut, Modifiers};
+use eframe::egui::{self, Id, Key, KeyboardShortcut, Modifiers};
 use macdown_core::{
     Asset, AssetKind, AssetOption, AssetSource,
     asset::{TYPE_CSS, TYPE_JAVASCRIPT, TYPE_MATHJAX_CONFIG},
+    command::Command,
     page::{DEFAULT_TEMPLATE, render_page},
-    prefs::Preferences,
+    prefs::{Preferences, UnorderedListMarker},
     render::{LanguageMap, render_markdown},
     text::title_string,
+    theme::Theme,
 };
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -16,6 +19,50 @@ const MATHJAX_CDN: &str =
     "https://cdnjs.cloudflare.com/ajax/libs/mathjax/2.7.3/MathJax.js?config=TeX-AMS-MML_HTMLorMML";
 const SHORTCUT_OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
 const SHORTCUT_SAVE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
+const FALLBACK_THEME: &str = "Tomorrow+";
+
+fn editor_id() -> Id {
+    Id::unique("macdown-editor")
+}
+
+/// One Format-menu entry: label, command and (MacDown's) keyboard shortcut.
+struct CommandEntry {
+    label: &'static str,
+    command: Command,
+    shortcut: Option<KeyboardShortcut>,
+}
+
+/// Ordered so shortcuts that need Shift are matched before their plain
+/// counterparts (egui matches modifiers loosely).
+fn command_table() -> Vec<CommandEntry> {
+    let cmd = Modifiers::COMMAND;
+    let cmd_shift = Modifiers::COMMAND | Modifiers::SHIFT;
+    let e = |label, command, shortcut| CommandEntry { label, command, shortcut };
+    vec![
+        e("Link", Command::Link, Some(KeyboardShortcut::new(cmd_shift, Key::K))),
+        e("Image", Command::Image, Some(KeyboardShortcut::new(cmd_shift, Key::I))),
+        e("Ordered List", Command::OrderedList, Some(KeyboardShortcut::new(cmd_shift, Key::O))),
+        e("Unordered List", Command::UnorderedList, Some(KeyboardShortcut::new(cmd_shift, Key::U))),
+        e("Blockquote", Command::Blockquote, Some(KeyboardShortcut::new(cmd_shift, Key::B))),
+        e("Strong", Command::Strong, Some(KeyboardShortcut::new(cmd, Key::B))),
+        e("Emphasis", Command::Emphasis, Some(KeyboardShortcut::new(cmd, Key::I))),
+        e("Underline", Command::Underline, Some(KeyboardShortcut::new(cmd, Key::U))),
+        e("Strikethrough", Command::Strikethrough, Some(KeyboardShortcut::new(cmd, Key::Minus))),
+        e("Highlight", Command::Highlight, Some(KeyboardShortcut::new(cmd, Key::Equals))),
+        e("Inline Code", Command::InlineCode, Some(KeyboardShortcut::new(cmd, Key::K))),
+        e("Comment", Command::Comment, Some(KeyboardShortcut::new(cmd, Key::Slash))),
+        e("Header 1", Command::Header(1), Some(KeyboardShortcut::new(cmd, Key::Num1))),
+        e("Header 2", Command::Header(2), Some(KeyboardShortcut::new(cmd, Key::Num2))),
+        e("Header 3", Command::Header(3), Some(KeyboardShortcut::new(cmd, Key::Num3))),
+        e("Header 4", Command::Header(4), Some(KeyboardShortcut::new(cmd, Key::Num4))),
+        e("Header 5", Command::Header(5), Some(KeyboardShortcut::new(cmd, Key::Num5))),
+        e("Header 6", Command::Header(6), Some(KeyboardShortcut::new(cmd, Key::Num6))),
+        e("Paragraph", Command::Header(0), Some(KeyboardShortcut::new(cmd, Key::Num0))),
+        e("Shift Right", Command::Indent, Some(KeyboardShortcut::new(cmd, Key::CloseBracket))),
+        e("Shift Left", Command::Unindent, Some(KeyboardShortcut::new(cmd, Key::OpenBracket))),
+        e("New Paragraph", Command::NewParagraph, None),
+    ]
+}
 
 pub struct App {
     prefs: Preferences,
@@ -26,9 +73,29 @@ pub struct App {
     preview: Preview,
     render_at: Option<Instant>,
     styles: Vec<String>,
+    theme_names: Vec<String>,
+    theme: Theme,
+    highlight: HighlightCache,
     languages: LanguageMap,
     status: String,
     shown_title: String,
+}
+
+fn list_resources(dir: &str, ext: &str) -> Vec<String> {
+    let mut v: Vec<String> = Resources::iter()
+        .filter_map(|p| p.strip_prefix(dir)?.strip_prefix('/')?.strip_suffix(ext)?.strip_suffix('.').map(str::to_owned))
+        .collect();
+    v.sort();
+    v
+}
+
+/// Loads a bundled editor theme, falling back to the default theme.
+fn load_theme(name: &str) -> Theme {
+    let read = |n: &str| {
+        Resources::get(&format!("Themes/{n}.style")).map(|f| String::from_utf8_lossy(&f.data).into_owned())
+    };
+    let text = read(name).or_else(|| read(FALLBACK_THEME)).unwrap_or_default();
+    Theme::parse(&text).0
 }
 
 impl App {
@@ -41,16 +108,12 @@ impl App {
             None => (Preferences::default(), String::new()),
         };
 
-        let mut styles: Vec<String> = Resources::iter()
-            .filter_map(|p| p.strip_prefix("Styles/")?.strip_suffix(".css").map(str::to_owned))
-            .collect();
-        styles.sort();
-
         let languages = Resources::get("syntax_highlighting.json")
             .and_then(|f| LanguageMap::from_aliases_json(std::str::from_utf8(&f.data).ok()?).ok())
             .unwrap_or_default();
 
         let mut app = Self {
+            theme: load_theme(&prefs.editor_style_name),
             prefs,
             prefs_path,
             text: String::new(),
@@ -58,7 +121,9 @@ impl App {
             dirty: false,
             preview: Preview::default(),
             render_at: Some(Instant::now()),
-            styles,
+            styles: list_resources("Styles", "css"),
+            theme_names: list_resources("Themes", "style"),
+            highlight: HighlightCache::default(),
             languages,
             status,
             shown_title: String::new(),
@@ -133,6 +198,17 @@ impl App {
         }
     }
 
+    fn text_changed(&mut self) {
+        self.dirty = true;
+        self.render_at = Some(Instant::now() + RENDER_DEBOUNCE);
+    }
+
+    fn run_command(&mut self, ctx: &egui::Context, cmd: Command) {
+        editor::run_command(ctx, editor_id(), &mut self.text, cmd, &self.prefs);
+        ctx.memory_mut(|m| m.request_focus(editor_id()));
+        self.text_changed();
+    }
+
     /// Stylesheets and scripts for the page, per the current preferences.
     fn assets(&self) -> (Vec<Asset>, Vec<Asset>) {
         let css = |p: &str| Asset::new(AssetKind::StyleSheet, Some(AssetSource::Remote(res_url(p))), Some(TYPE_CSS));
@@ -196,7 +272,9 @@ impl App {
     }
 
     fn menu_bar(&mut self, ui: &mut egui::Ui) {
-        let mut prefs_changed = false;
+        let ctx = ui.ctx().clone();
+        let (mut prefs_changed, mut rerender) = (false, false);
+        let mut command = None;
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button("File", |ui| {
                 if ui.button("Open…").clicked() {
@@ -212,6 +290,52 @@ impl App {
                     ui.close();
                 }
             });
+            ui.menu_button("Format", |ui| {
+                for entry in command_table() {
+                    let mut button = egui::Button::new(entry.label);
+                    if let Some(sc) = &entry.shortcut {
+                        button = button.shortcut_text(ctx.format_shortcut(sc));
+                    }
+                    if ui.add(button).clicked() {
+                        command = Some(entry.command);
+                        ui.close();
+                    }
+                }
+            });
+            ui.menu_button("Editor", |ui| {
+                let p = &mut self.prefs;
+                for (label, flag) in [
+                    ("Auto-complete matching characters", &mut p.editor_complete_matching_characters),
+                    ("Convert tabs to spaces", &mut p.editor_convert_tabs),
+                    ("Continue lists and quotes on Enter", &mut p.editor_insert_prefix_in_block),
+                    ("Auto-increment numbered lists", &mut p.editor_auto_increment_numbered_lists),
+                ] {
+                    prefs_changed |= ui.checkbox(flag, label).changed();
+                }
+                ui.separator();
+                ui.label("Unordered list marker");
+                for (label, m) in [
+                    ("* asterisk", UnorderedListMarker::Asterisk),
+                    ("+ plus", UnorderedListMarker::PlusSign),
+                    ("- minus", UnorderedListMarker::MinusSign),
+                ] {
+                    if ui.radio(p.editor_unordered_list_marker == m, label).clicked() {
+                        p.editor_unordered_list_marker = m;
+                        prefs_changed = true;
+                    }
+                }
+                ui.separator();
+                ui.menu_button("Theme", |ui| {
+                    for name in &self.theme_names {
+                        if ui.radio(self.prefs.editor_style_name == *name, name).clicked() {
+                            self.prefs.editor_style_name = name.clone();
+                            self.theme = load_theme(name);
+                            prefs_changed = true;
+                            ui.close();
+                        }
+                    }
+                });
+            });
             ui.menu_button("Markdown", |ui| {
                 let p = &mut self.prefs;
                 for (label, flag) in [
@@ -224,7 +348,7 @@ impl App {
                     ("Footnotes", &mut p.extension_footnotes),
                     ("SmartyPants", &mut p.extension_smarty_pants),
                 ] {
-                    prefs_changed |= ui.checkbox(flag, label).changed();
+                    rerender |= ui.checkbox(flag, label).changed();
                 }
             });
             ui.menu_button("Rendering", |ui| {
@@ -240,22 +364,27 @@ impl App {
                     ("Mermaid", &mut p.html_mermaid),
                     ("Graphviz", &mut p.html_graphviz),
                 ] {
-                    prefs_changed |= ui.checkbox(flag, label).changed();
+                    rerender |= ui.checkbox(flag, label).changed();
                 }
             });
             ui.menu_button("Style", |ui| {
                 for s in &self.styles {
                     if ui.radio(self.prefs.html_style_name == *s, s).clicked() {
                         self.prefs.html_style_name = s.clone();
-                        prefs_changed = true;
+                        rerender = true;
                         ui.close();
                     }
                 }
             });
         });
-        if prefs_changed {
-            self.save_prefs();
+        if let Some(cmd) = command {
+            self.run_command(&ctx, cmd);
+        }
+        if rerender {
             self.render_at = Some(Instant::now());
+        }
+        if prefs_changed || rerender {
+            self.save_prefs();
         }
     }
 }
@@ -269,6 +398,13 @@ impl eframe::App for App {
         }
         if ctx.input_mut(|i| i.consume_shortcut(&SHORTCUT_SAVE)) {
             self.save();
+        }
+        for entry in command_table() {
+            if let Some(sc) = &entry.shortcut
+                && ctx.input_mut(|i| i.consume_shortcut(sc))
+            {
+                self.run_command(&ctx, entry.command);
+            }
         }
 
         egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
@@ -286,18 +422,32 @@ impl eframe::App for App {
 
         let half = ui.available_width() / 2.0;
         egui::Panel::left("editor").resizable(true).default_size(half).show(ui, |ui| {
+            editor::apply_theme_visuals(ui, &self.theme);
+            let keys_changed = editor::intercept_events(&ctx, editor_id(), &mut self.text, &self.prefs);
+
+            let base_size = self.prefs.editor_base_font.size as f32;
+            let theme_name = self.prefs.editor_style_name.clone();
+            let (theme, cache) = (&self.theme, &mut self.highlight);
+            let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap: f32| {
+                let text = buf.as_str();
+                let segs = cache.segments(text, theme, &theme_name);
+                ui.painter().layout_job(editor::layout_job(text, segs, theme, base_size, wrap))
+            };
+
+            let mut typed = false;
             egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
                 let editor = egui::TextEdit::multiline(&mut self.text)
-                    .font(egui::TextStyle::Monospace)
+                    .id(editor_id())
+                    .layouter(&mut layouter)
                     .desired_width(f32::INFINITY)
                     .desired_rows(40)
                     .lock_focus(true)
                     .frame(egui::Frame::NONE);
-                if ui.add_sized(ui.available_size(), editor).changed() {
-                    self.dirty = true;
-                    self.render_at = Some(Instant::now() + RENDER_DEBOUNCE);
-                }
+                typed = ui.add_sized(ui.available_size(), editor).changed();
             });
+            if typed || keys_changed {
+                self.text_changed();
+            }
         });
 
         egui::CentralPanel::default().show(ui, |ui| {
