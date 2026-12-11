@@ -24,6 +24,8 @@ pub enum AssetOption {
 pub enum AssetSource {
     File(PathBuf),
     Remote(String),
+    /// Literal content, always embedded (it has no URL to link to).
+    Inline(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +61,11 @@ impl Asset {
         Self::new(AssetKind::Script, Some(AssetSource::Remote(url.into())), Some(TYPE_JAVASCRIPT))
     }
 
+    /// A script whose source text is given directly (e.g. a MathJax config).
+    pub fn inline_script(content: impl Into<String>, type_name: &str) -> Self {
+        Self::new(AssetKind::Script, Some(AssetSource::Inline(content.into())), Some(type_name))
+    }
+
     pub fn embedded_script(path: impl Into<PathBuf>, type_name: &str) -> Self {
         Self::new(
             AssetKind::EmbeddedScript,
@@ -83,6 +90,7 @@ impl Asset {
         match self.source.as_ref()? {
             AssetSource::File(p) => Url::from_file_path(p).ok().map(String::from),
             AssetSource::Remote(u) => Some(u.clone()),
+            AssetSource::Inline(_) => None,
         }
     }
 
@@ -94,6 +102,9 @@ impl Asset {
             option = AssetOption::Embedded;
         }
         let source = self.source.as_ref()?;
+        if matches!(source, AssetSource::Inline(_)) && option == AssetOption::FullLink {
+            option = AssetOption::Embedded;
+        }
         let type_name = html_escape(self.type_name());
 
         let link = || -> Option<String> {
@@ -113,9 +124,13 @@ impl Asset {
             AssetOption::None => None,
             AssetOption::FullLink => link(),
             AssetOption::Embedded => match source {
-                AssetSource::File(path) => {
-                    // Like MPReadFileOfPath: unreadable files embed as empty.
-                    let mut content = std::fs::read_to_string(path).unwrap_or_default();
+                AssetSource::File(_) | AssetSource::Inline(_) => {
+                    let mut content = match source {
+                        // Like MPReadFileOfPath: unreadable files embed as empty.
+                        AssetSource::File(path) => std::fs::read_to_string(path).unwrap_or_default(),
+                        AssetSource::Inline(s) => s.clone(),
+                        AssetSource::Remote(_) => unreachable!(),
+                    };
                     if content.ends_with('\n') {
                         content.pop();
                     }
@@ -221,6 +236,15 @@ mod tests {
         assert_eq!(s.html(AssetOption::None), None);
         assert_eq!(s.html(AssetOption::Embedded).unwrap(), tag);
         assert_eq!(s.html(AssetOption::FullLink).unwrap(), tag);
+    }
+
+    #[test]
+    fn inline_scripts_are_always_embedded() {
+        let s = Asset::inline_script("MathJax.Hub.Config({});\n", TYPE_MATHJAX_CONFIG);
+        let tag = "<script type=\"text/x-mathjax-config\">\nMathJax.Hub.Config({});\n</script>";
+        assert_eq!(s.html(AssetOption::Embedded).unwrap(), tag);
+        assert_eq!(s.html(AssetOption::FullLink).unwrap(), tag);
+        assert_eq!(s.html(AssetOption::None), None);
     }
 
     #[test]
