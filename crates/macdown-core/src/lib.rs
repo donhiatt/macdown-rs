@@ -11,6 +11,7 @@ pub mod edit;
 mod color_names;
 pub mod frontmatter;
 pub mod highlight;
+pub mod openreq;
 pub mod page;
 pub mod prefs;
 pub mod render;

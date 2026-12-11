@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 directories = "6.0.0"
 eframe = "0.38.0"
+interprocess = "2.4.11"
 macdown-core = { version = "0.1.0", path = "../macdown-core" }
 mime_guess = "2.0.5"
 open = "5.4.5"

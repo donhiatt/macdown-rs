@@ -1,0 +1,28 @@
+# cargo-packager configuration (https://github.com/crabnebula-dev/cargo-packager).
+# Build installers with:  cargo install cargo-packager --locked
+#                         cargo build --release && cargo packager --release
+# NOTE: not yet exercised on any platform; treat as a starting point.
+product-name = "MacDown"
+identifier = "app.macdown.macdown"
+version = "0.1.0"
+description = "Markdown editor with live preview"
+authors = ["MacDown contributors"]
+license-file = "LICENSE"
+out-dir = "dist"
+binaries-dir = "target/release"
+binaries = [
+  { path = "macdown-app", main = true },
+  { path = "macdown" },
+]
+formats = ["app", "dmg", "nsis", "deb", "appimage"]
+
+[[file-associations]]
+extensions = ["md", "markdown", "mdown", "mkd", "txt"]
+mime-type = "text/markdown"
+description = "Markdown document"
+role = "Editor"
+
+# x-macdown://open?url=file:///path&line=N&column=N
+[deep-link-protocols]
+schemes = ["x-macdown"]
+role = "Editor"

@@ -6,6 +6,7 @@ use eframe::egui::{self, Id, Key, KeyboardShortcut, Modifiers};
 use macdown_core::{
     Asset, AssetKind, AssetOption, AssetSource,
     anchors::{Anchor, anchors},
+    openreq::{OpenRequest, char_index_of},
     asset::{TYPE_CSS, TYPE_JAVASCRIPT, TYPE_MATHJAX_CONFIG},
     command::Command,
     page::{DEFAULT_TEMPLATE, render_page},
@@ -15,6 +16,7 @@ use macdown_core::{
     theme::Theme,
 };
 use std::path::PathBuf;
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 const RENDER_DEBOUNCE: Duration = Duration::from_millis(150);
@@ -84,6 +86,9 @@ pub struct App {
     languages: LanguageMap,
     status: String,
     shown_title: String,
+    requests: Option<Receiver<OpenRequest>>,
+    /// Caret position (1-based line, column) to apply after opening.
+    goto: Option<(usize, Option<usize>)>,
     prefs_open: bool,
     prefs_tab: prefs_ui::Tab,
     /// Editor lines that map to preview headers/images (scroll sync).
@@ -112,7 +117,7 @@ fn load_theme(name: &str) -> Theme {
 }
 
 impl App {
-    pub fn new(open: Option<PathBuf>) -> Self {
+    pub fn new(open: Option<OpenRequest>, requests: Receiver<OpenRequest>) -> Self {
         let prefs_path = directories::ProjectDirs::from("app", "MacDown", "MacDown")
             .map(|d| d.config_dir().join("preferences.json"));
         let (prefs, status) = match prefs_path.as_deref().map(Preferences::load) {
@@ -140,14 +145,17 @@ impl App {
             languages,
             status,
             shown_title: String::new(),
+            requests: None,
+            goto: None,
             prefs_open: false,
             prefs_tab: prefs_ui::Tab::default(),
             anchors: Vec::new(),
             report: None,
             sent_scroll: None,
         };
+        app.requests = Some(requests);
         match open {
-            Some(p) => app.open_path(p),
+            Some(r) => app.open_request(r),
             None => {
                 app.text = Resources::get("help.md")
                     .and_then(|f| String::from_utf8(f.data.into_owned()).ok())
@@ -155,6 +163,48 @@ impl App {
             }
         }
         app
+    }
+
+    /// Opens a request from the command line or another launch. A path that
+    /// doesn't exist yet starts an empty document there (as MacDown does).
+    fn open_request(&mut self, req: OpenRequest) {
+        if std::env::var_os("MACDOWN_LOG_REQUESTS").is_some() {
+            eprintln!("[app] open {req:?}");
+        }
+        if req.path.exists() {
+            self.open_path(req.path.clone());
+        } else {
+            self.text.clear();
+            self.path = Some(req.path.clone());
+            self.dirty = false;
+            self.status = format!("New file {}", req.path.display());
+            self.render_at = Some(Instant::now());
+        }
+        self.goto = req.line.map(|l| (l, req.column));
+    }
+
+    /// Takes requests forwarded by later launches. A window with unsaved
+    /// changes is never replaced; the request gets its own process.
+    fn poll_requests(&mut self, ctx: &egui::Context) {
+        let Some(rx) = &self.requests else { return };
+        let pending: Vec<OpenRequest> = rx.try_iter().collect();
+        for req in pending {
+            if self.dirty {
+                crate::spawn_new_instance(&req);
+            } else {
+                self.open_request(req);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+        }
+    }
+
+    /// Moves the caret to a requested line/column once the text is loaded.
+    fn apply_goto(&mut self, ctx: &egui::Context) {
+        let Some((line, column)) = self.goto.take() else { return };
+        let at = char_index_of(&self.text, line, column);
+        let st = macdown_core::edit::TextState::caret(&self.text, at);
+        editor::write_state(ctx, editor_id(), &mut self.text, st);
+        ctx.memory_mut(|m| m.request_focus(editor_id()));
     }
 
     fn open_path(&mut self, path: PathBuf) {
@@ -543,6 +593,8 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.poll_requests(&ctx);
+        self.apply_goto(&ctx);
 
         if ctx.input_mut(|i| i.consume_shortcut(&SHORTCUT_OPEN)) {
             self.open_dialog();
@@ -653,7 +705,7 @@ mod tests {
 
     #[test]
     fn export_is_standalone() {
-        let mut app = App::new(None);
+        let mut app = App::new(None, std::sync::mpsc::channel().1);
         app.prefs = Preferences::default();
         app.prefs.html_task_list = true;
         app.text = "# Hi\n\n- [x] done\n".into();
