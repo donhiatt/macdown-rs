@@ -583,6 +583,11 @@ impl App {
                     self.prefs_open = true;
                     ui.close();
                 }
+                ui.separator();
+                if ui.button(t.tr("Exit")).clicked() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    ui.close();
+                }
             });
             ui.menu_button(t.tr("Format"), |ui| {
                 for entry in command_table() {
