@@ -93,6 +93,7 @@ pub struct App {
     /// Caret position (1-based line, column) to apply after opening.
     goto: Option<(usize, Option<usize>)>,
     catalog: Rc<Catalog>,
+    highlight_themes: Vec<String>,
     prefs_open: bool,
     prefs_tab: prefs_ui::Tab,
     /// Editor lines that map to preview headers/images (scroll sync).
@@ -106,6 +107,16 @@ pub struct App {
 fn list_resources(dir: &str, ext: &str) -> Vec<String> {
     let mut v: Vec<String> = Resources::iter()
         .filter_map(|p| p.strip_prefix(dir)?.strip_prefix('/')?.strip_suffix(ext)?.strip_suffix('.').map(str::to_owned))
+        .collect();
+    v.sort();
+    v
+}
+
+/// Prism theme names: `Prism/themes/prism-okaidia.css` → `okaidia`
+/// (the plain `prism.css` is the default and is not listed).
+fn list_highlight_themes() -> Vec<String> {
+    let mut v: Vec<String> = Resources::iter()
+        .filter_map(|p| p.strip_prefix("Prism/themes/prism-")?.strip_suffix(".css").map(str::to_owned))
         .collect();
     v.sort();
     v
@@ -174,6 +185,7 @@ impl App {
             requests: None,
             goto: None,
             catalog: Rc::new(load_catalog()),
+            highlight_themes: list_highlight_themes(),
             prefs_open: false,
             prefs_tab: prefs_ui::Tab::default(),
             anchors: Vec::new(),
@@ -404,7 +416,7 @@ impl App {
         }
         let mut open = true;
         let mut changes = prefs_ui::Changes::default();
-        let lists = prefs_ui::Lists { styles: &self.styles, themes: &self.theme_names };
+        let lists = prefs_ui::Lists { styles: &self.styles, themes: &self.theme_names, highlight_themes: &self.highlight_themes };
         let t = Rc::clone(&self.catalog);
         egui::Window::new(t.tr("Preferences")).open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
             changes = prefs_ui::show(ui, &mut self.prefs_tab, &mut self.prefs, &lists, &t);

@@ -4,7 +4,10 @@
 //! something.
 
 use eframe::egui;
-use macdown_core::{i18n::Catalog, prefs::{Preferences, UnorderedListMarker}};
+use macdown_core::{
+    i18n::Catalog,
+    prefs::{CodeBlockAccessory, Preferences, UnorderedListMarker},
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tab {
@@ -34,6 +37,8 @@ pub struct Changes {
 pub struct Lists<'a> {
     pub styles: &'a [String],
     pub themes: &'a [String],
+    /// Prism highlighting themes, lowercase, without the `prism-` prefix.
+    pub highlight_themes: &'a [String],
 }
 
 fn check(ui: &mut egui::Ui, flag: &mut bool, label: &str, out: &mut bool) {
@@ -127,6 +132,23 @@ pub fn show(ui: &mut egui::Ui, tab: &mut Tab, p: &mut Preferences, lists: &Lists
             if combo(ui, "style", t.tr("Preview style"), &mut p.html_style_name, lists.styles) {
                 render = true;
             }
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label(t.tr("Highlighting theme"));
+                let shown = if p.html_highlighting_theme_name.is_empty() { "default" } else { &p.html_highlighting_theme_name };
+                egui::ComboBox::from_id_salt("hl-theme").selected_text(shown).show_ui(ui, |ui| {
+                    render |= ui.selectable_value(&mut p.html_highlighting_theme_name, String::new(), "default").changed();
+                    for n in lists.highlight_themes {
+                        render |= ui.selectable_value(&mut p.html_highlighting_theme_name, n.clone(), n).changed();
+                    }
+                });
+            });
+            ui.horizontal(|ui| {
+                ui.label(t.tr("Code block label"));
+                for (name, v) in [("None", CodeBlockAccessory::None), ("Language name", CodeBlockAccessory::LanguageName)] {
+                    render |= ui.radio_value(&mut p.html_code_block_accessory, v, t.tr(name)).changed();
+                }
+            });
             ui.separator();
             for (label, flag) in [
                 (t.tr("Task lists"), &mut p.html_task_list),
