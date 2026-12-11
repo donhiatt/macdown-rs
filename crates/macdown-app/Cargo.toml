@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+arboard = { version = "3.7.0", default-features = false }
 directories = "6.0.0"
 eframe = "0.38.0"
 interprocess = "2.4.11"

@@ -34,6 +34,18 @@ pub struct CommandContext<'a> {
     pub clipboard_url: Option<&'a str>,
 }
 
+/// A URL worth pre-filling into a new link, taken from clipboard text:
+/// a single line with a recognised scheme. (MacDown asks the pasteboard for
+/// a URL; being strict here avoids pasting prose into `[]()`.)
+pub fn url_from_clipboard(text: &str) -> Option<String> {
+    let t = text.trim();
+    if t.is_empty() || t.contains(char::is_whitespace) {
+        return None;
+    }
+    let u = url::Url::parse(t).ok()?;
+    matches!(u.scheme(), "http" | "https" | "ftp" | "mailto" | "file").then(|| t.to_owned())
+}
+
 impl Default for CommandContext<'_> {
     fn default() -> Self {
         Self { convert_tabs: false, unordered_list_marker: "* ", clipboard_url: None }
@@ -71,6 +83,17 @@ impl Command {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clipboard_url_filtering() {
+        assert_eq!(url_from_clipboard(" https://a.b/c?d=1 \n").as_deref(), Some("https://a.b/c?d=1"));
+        assert_eq!(url_from_clipboard("mailto:a@b.c").as_deref(), Some("mailto:a@b.c"));
+        assert_eq!(url_from_clipboard("hello world"), None);
+        assert_eq!(url_from_clipboard("hello"), None);
+        assert_eq!(url_from_clipboard("https://a.b and more"), None);
+        assert_eq!(url_from_clipboard("javascript:alert(1)"), None);
+        assert_eq!(url_from_clipboard(""), None);
+    }
 
     #[test]
     fn commands_apply_macdown_markup() {

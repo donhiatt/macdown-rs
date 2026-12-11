@@ -9,7 +9,7 @@ use eframe::egui::{
 };
 use macdown_core::{
     Rgba,
-    command::{Command, CommandContext},
+    command::{Command, CommandContext, url_from_clipboard},
     edit::{self, EnterOptions, TextState},
     highlight::{self, Segment},
     prefs::Preferences,
@@ -115,10 +115,15 @@ pub fn write_state(ctx: &Context, id: Id, text: &mut String, st: TextState) {
 /// Runs a Format command on the editor's current selection.
 pub fn run_command(ctx: &Context, id: Id, text: &mut String, cmd: Command, prefs: &Preferences) {
     let st = read_state(ctx, id, text);
+    // Only links and images use the clipboard; don't touch it otherwise.
+    let clip = matches!(cmd, Command::Link | Command::Image)
+        .then(|| arboard::Clipboard::new().and_then(|mut c| c.get_text()).ok())
+        .flatten()
+        .and_then(|t| url_from_clipboard(&t));
     let cx = CommandContext {
         convert_tabs: prefs.editor_convert_tabs,
         unordered_list_marker: prefs.editor_unordered_list_marker_str(),
-        clipboard_url: None,
+        clipboard_url: clip.as_deref(),
     };
     write_state(ctx, id, text, cmd.run(&st, &cx));
 }
