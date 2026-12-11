@@ -23,6 +23,7 @@ const MATHJAX_CDN: &str =
 const SHORTCUT_OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
 const SHORTCUT_SAVE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
 const SHORTCUT_PREFS: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Comma);
+const SHORTCUT_PRINT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::P);
 const FALLBACK_THEME: &str = "Tomorrow+";
 
 fn editor_id() -> Id {
@@ -228,9 +229,18 @@ impl App {
     }
 
     /// Stylesheets and scripts for the page, per the current preferences.
-    fn assets(&self) -> (Vec<Asset>, Vec<Asset>) {
-        let css = |p: &str| Asset::new(AssetKind::StyleSheet, Some(AssetSource::Remote(res_url(p))), Some(TYPE_CSS));
-        let js = |p: &str| Asset::new(AssetKind::Script, Some(AssetSource::Remote(res_url(p))), Some(TYPE_JAVASCRIPT));
+    /// Styles and scripts for the page. With `export`, bundled files are
+    /// inlined so the result doesn't depend on the `macdown://` protocol.
+    fn assets(&self, export: bool) -> (Vec<Asset>, Vec<Asset>) {
+        let source = |p: &str| {
+            if export && let Some(f) = Resources::get(p) {
+                AssetSource::Inline(String::from_utf8_lossy(&f.data).into_owned())
+            } else {
+                AssetSource::Remote(res_url(p))
+            }
+        };
+        let css = |p: &str| Asset::new(AssetKind::StyleSheet, Some(source(p)), Some(TYPE_CSS));
+        let js = |p: &str| Asset::new(AssetKind::Script, Some(source(p)), Some(TYPE_JAVASCRIPT));
         let p = &self.prefs;
         let (mut styles, mut scripts) = (Vec::new(), Vec::new());
 
@@ -284,6 +294,51 @@ impl App {
         }
     }
 
+    fn title(&self) -> String {
+        title_string(&self.text).unwrap_or_default()
+    }
+
+    /// A standalone HTML document (styles and bundled scripts inlined).
+    fn export_html(&self) -> String {
+        let out = render_markdown(&self.text, &self.prefs.render_options(), &self.languages);
+        let (styles, scripts) = self.assets(true);
+        let body = format!("<div id=\"md-body\">{}</div>", out.html);
+        render_page(
+            DEFAULT_TEMPLATE, &self.title(), &body, &styles, AssetOption::Embedded, &scripts, AssetOption::Embedded,
+        )
+        .unwrap_or_else(|e| format!("<pre>Template error: {e}</pre>"))
+    }
+
+    fn export_html_dialog(&mut self) {
+        let stem = self.path.as_deref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().into_owned());
+        let name = format!("{}.html", stem.as_deref().unwrap_or("Untitled"));
+        let mut dlg = rfd::FileDialog::new().add_filter("HTML", &["html", "htm"]);
+        if let Some(dir) = self.path.as_deref().and_then(|p| p.parent()) {
+            dlg = dlg.set_directory(dir);
+        }
+        if let Some(p) = dlg.set_file_name(name).save_file() {
+            self.status = match std::fs::write(&p, self.export_html()) {
+                Ok(()) => format!("Exported {}", p.display()),
+                Err(e) => format!("Couldn't export {}: {e}", p.display()),
+            };
+        }
+    }
+
+    /// Copies the rendered body HTML (not a full page), like Copy HTML.
+    fn copy_html(&mut self, ctx: &egui::Context) {
+        let out = render_markdown(&self.text, &self.prefs.render_options(), &self.languages);
+        ctx.copy_text(out.html);
+        self.status = "Copied HTML to the clipboard".into();
+    }
+
+    /// Opens the system print dialog for the preview; "Save as PDF" is in
+    /// that dialog on macOS, Windows and Linux.
+    fn print_preview(&mut self) {
+        if let Err(e) = self.preview.print() {
+            self.status = format!("Couldn't print: {e}");
+        }
+    }
+
     /// Status-bar text for the word/character count, if enabled.
     fn count_label(&self) -> Option<String> {
         if !self.prefs.editor_show_word_count {
@@ -321,7 +376,7 @@ impl App {
     fn render(&mut self) {
         self.anchors = anchors(&self.text);
         let out = render_markdown(&self.text, &self.prefs.render_options(), &self.languages);
-        let (styles, scripts) = self.assets();
+        let (styles, scripts) = self.assets(false);
 
         let tags = |a: &[Asset]| -> String {
             a.iter().filter_map(|a| a.html(AssetOption::FullLink)).collect::<Vec<_>>().join("\n")
@@ -364,6 +419,19 @@ impl App {
                 }
                 if ui.button("Save As…").clicked() {
                     self.save_as();
+                    ui.close();
+                }
+                ui.separator();
+                if ui.button("Export HTML…").clicked() {
+                    self.export_html_dialog();
+                    ui.close();
+                }
+                if ui.button("Copy HTML").clicked() {
+                    self.copy_html(&ctx);
+                    ui.close();
+                }
+                if ui.add(egui::Button::new("Print / Save as PDF…").shortcut_text(ctx.format_shortcut(&SHORTCUT_PRINT))).clicked() {
+                    self.print_preview();
                     ui.close();
                 }
                 ui.separator();
@@ -479,6 +547,9 @@ impl eframe::App for App {
         if ctx.input_mut(|i| i.consume_shortcut(&SHORTCUT_OPEN)) {
             self.open_dialog();
         }
+        if ctx.input_mut(|i| i.consume_shortcut(&SHORTCUT_PRINT)) {
+            self.print_preview();
+        }
         if ctx.input_mut(|i| i.consume_shortcut(&SHORTCUT_PREFS)) {
             self.prefs_open = true;
         }
@@ -573,5 +644,22 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.shown_title = title;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn export_is_standalone() {
+        let mut app = App::new(None);
+        app.prefs = Preferences::default();
+        app.prefs.html_task_list = true;
+        app.text = "# Hi\n\n- [x] done\n".into();
+        let html = app.export_html();
+        assert!(html.contains("<style"), "styles inlined");
+        assert!(html.contains("<h1"), "body rendered");
+        assert!(!html.contains("macdown://") && !html.contains("macdown.localhost"), "no app-protocol URLs");
     }
 }

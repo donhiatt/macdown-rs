@@ -199,6 +199,14 @@ impl Preview {
         self.inbox.lock().unwrap().take()
     }
 
+    /// Shows the platform print dialog (which can save a PDF).
+    pub fn print(&self) -> Result<(), String> {
+        match &self.webview {
+            Some(wv) => wv.print().map_err(|e| e.to_string()),
+            None => Err("preview not ready".into()),
+        }
+    }
+
     pub fn scroll_to(&self, y: f32) {
         if let Some(wv) = &self.webview {
             let _ = wv.evaluate_script(&format!("window.__md&&__md.scrollTo({})", y.round()));
