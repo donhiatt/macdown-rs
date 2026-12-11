@@ -46,18 +46,28 @@ impl HighlightCache {
 /// Builds the styled layout. egui has no bold face for its monospace font, so
 /// `bold` is not rendered (theme colors and sizes still distinguish headings
 /// and strong text).
-pub fn layout_job(text: &str, segments: &[Segment], theme: &Theme, base_size: f32, wrap_width: f32) -> LayoutJob {
+pub fn layout_job(
+    text: &str,
+    segments: &[Segment],
+    theme: &Theme,
+    base_size: f32,
+    line_spacing: f32,
+    wrap_width: f32,
+) -> LayoutJob {
     let default_fg = theme.editor.foreground.map_or(Color32::PLACEHOLDER, color32);
     let mut job = LayoutJob::default();
     job.wrap.max_width = wrap_width;
     for seg in segments {
         let s = &seg.style;
         let color = s.foreground.map_or(default_fg, color32);
+        let size = s.size_pt.unwrap_or(base_size);
         job.append(
             &text[seg.range.clone()],
             0.0,
             TextFormat {
-                font_id: FontId::monospace(s.size_pt.unwrap_or(base_size)),
+                font_id: FontId::monospace(size),
+                // Extra leading between lines, like NSParagraphStyle's lineSpacing.
+                line_height: Some(size * 1.2 + line_spacing),
                 color,
                 italics: s.italic,
                 underline: if s.underline { Stroke::new(1.0, color) } else { Stroke::NONE },
@@ -281,9 +291,11 @@ mod tests {
         let (theme, _) = Theme::parse("editor\nforeground: cccccc\n\nH1\nfont-size: 24px\n");
         let text = "# Title\nbody\n";
         let segs = highlight::segments(text, &theme);
-        let job = layout_job(text, &segs, &theme, 14.0, 500.0);
+        let job = layout_job(text, &segs, &theme, 14.0, 3.0, 500.0);
         assert_eq!(job.text, text);
         assert!(job.sections.iter().any(|s| s.format.font_id.size == 24.0));
+        // Line spacing adds to every size's line height.
+        assert!(job.sections.iter().all(|s| s.format.line_height.is_some_and(|h| h > s.format.font_id.size + 3.0)));
     }
 
     #[test]

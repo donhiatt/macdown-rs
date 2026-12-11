@@ -729,32 +729,55 @@ impl eframe::App for App {
         }
 
         let half = ui.available_width() / 2.0;
-        egui::Panel::left("editor").resizable(true).default_size(half).show(ui, |ui| {
+        let editor_panel =
+            if self.prefs.editor_on_right { egui::Panel::right("editor") } else { egui::Panel::left("editor") };
+        editor_panel.resizable(true).default_size(half).show(ui, |ui| {
             editor::apply_theme_visuals(ui, &self.theme);
             let keys_changed = editor::intercept_events(&ctx, editor_id(), &mut self.text, &self.prefs);
 
             let base_size = self.prefs.editor_base_font.size as f32;
+            let line_spacing = self.prefs.editor_line_spacing as f32;
+            let vinset = self.prefs.editor_vertical_inset as f32;
+            let mut hinset = self.prefs.editor_horizontal_inset as f32;
+            if self.prefs.editor_width_limited {
+                // Centre a column of at most the maximum width.
+                hinset = hinset.max((ui.available_width() - self.prefs.editor_maximum_width as f32) / 2.0);
+            }
+            let past_end = self.prefs.editor_scrolls_past_end.then(|| ui.available_height() / 2.0);
             let theme_name = self.prefs.editor_style_name.clone();
             let (theme, cache) = (&self.theme, &mut self.highlight);
             let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap: f32| {
                 let text = buf.as_str();
                 let segs = cache.segments(text, theme, &theme_name);
-                ui.painter().layout_job(editor::layout_job(text, segs, theme, base_size, wrap))
+                ui.painter().layout_job(editor::layout_job(text, segs, theme, base_size, line_spacing, wrap))
             };
 
             let mut typed = false;
             let mut header_ys = Vec::new();
             let area = egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
-                let editor = egui::TextEdit::multiline(&mut self.text)
-                    .id(editor_id())
-                    .layouter(&mut layouter)
-                    .desired_width(f32::INFINITY)
-                    .desired_rows(40)
-                    .lock_focus(true)
-                    .frame(egui::Frame::NONE);
-                let out = editor.show(ui);
-                typed = out.response.changed();
-                header_ys = scrollsync::editor_header_ys(&out.galley, &self.anchors);
+                let origin_y = ui.min_rect().min.y;
+                ui.add_space(vinset);
+                let margin = egui::Margin { left: hinset as i8, right: hinset as i8, top: 0, bottom: 0 };
+                egui::Frame::NONE.inner_margin(margin).show(ui, |ui| {
+                    let editor = egui::TextEdit::multiline(&mut self.text)
+                        .id(editor_id())
+                        .layouter(&mut layouter)
+                        .desired_width(f32::INFINITY)
+                        .desired_rows(40)
+                        .lock_focus(true)
+                        .frame(egui::Frame::NONE);
+                    let out = editor.show(ui);
+                    typed = out.response.changed();
+                    // Galley-local y -> scroll-content y (accounts for the top inset).
+                    let shift = out.galley_pos.y - origin_y;
+                    header_ys = scrollsync::editor_header_ys(&out.galley, &self.anchors)
+                        .into_iter()
+                        .map(|y| y + shift)
+                        .collect();
+                });
+                if let Some(h) = past_end {
+                    ui.add_space(h);
+                }
             });
             if typed || keys_changed {
                 self.text_changed();

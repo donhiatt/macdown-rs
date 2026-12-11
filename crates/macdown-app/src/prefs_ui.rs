@@ -109,6 +109,26 @@ pub fn show(ui: &mut egui::Ui, tab: &mut Tab, p: &mut Preferences, lists: &Lists
                 edit = true;
             }
             ui.separator();
+            for (label, value, range) in [
+                ("Horizontal margin", &mut p.editor_horizontal_inset, 0.0..=200.0),
+                ("Vertical margin", &mut p.editor_vertical_inset, 0.0..=200.0),
+                ("Line spacing", &mut p.editor_line_spacing, 0.0..=20.0),
+            ] {
+                ui.horizontal(|ui| {
+                    ui.label(t.tr(label));
+                    edit |= ui.add(egui::Slider::new(value, range).suffix(" pt")).changed();
+                });
+            }
+            check(ui, &mut p.editor_width_limited, t.tr("Limit editor width"), &mut edit);
+            ui.add_enabled_ui(p.editor_width_limited, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(t.tr("Maximum width"));
+                    edit |= ui.add(egui::Slider::new(&mut p.editor_maximum_width, 200.0..=2000.0).suffix(" pt")).changed();
+                });
+            });
+            check(ui, &mut p.editor_on_right, t.tr("Show editor on the right"), &mut edit);
+            check(ui, &mut p.editor_scrolls_past_end, t.tr("Allow scrolling past the end"), &mut edit);
+            ui.separator();
             for (label, flag) in [
                 (t.tr("Auto-complete matching characters"), &mut p.editor_complete_matching_characters),
                 (t.tr("Convert tabs to spaces"), &mut p.editor_convert_tabs),
