@@ -65,6 +65,9 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| {
             editor::install_fonts(&cc.egui_ctx);
+            // View > text size replaces egui's whole-UI zoom, which would
+            // misplace the native preview.
+            cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
             #[cfg(target_os = "macos")]
             macos_open::set_context(cc.egui_ctx.clone());
             if single {

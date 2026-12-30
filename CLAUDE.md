@@ -8,7 +8,7 @@ for the overview and `CONTRIBUTING.md` for conventions.
 ## Commands
 
     cargo run -p macdown-rs-app -- assets/demo.md
-    cargo test --workspace            # app 29, cli 1, core 106, parity 2
+    cargo test --workspace            # app 31, cli 1, core 106, parity 2
     cargo clippy --workspace --all-targets   # must stay warning-free
     tools/make_dmg.sh                 # universal .app + .dmg in dist/ (~2 min)
     HOST_ONLY=1 tools/make_dmg.sh     # this machine's arch only

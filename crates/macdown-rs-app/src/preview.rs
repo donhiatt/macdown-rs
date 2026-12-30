@@ -93,6 +93,7 @@ pub struct Preview {
     generation: u64,
     bounds: Option<Rect>,
     visible: bool,
+    zoom: f64,
     error: Option<String>,
     inbox: Arc<Mutex<Option<Report>>>,
 }
@@ -107,6 +108,7 @@ impl Default for Preview {
             generation: 0,
             bounds: None,
             visible: true,
+            zoom: 1.0,
             error: None,
             inbox: Arc::default(),
         }
@@ -140,6 +142,7 @@ impl Preview {
         if self.webview.is_none() && self.error.is_none() {
             match self.create(ctx, frame, bounds) {
                 Ok(wv) => {
+                    let _ = wv.zoom(self.zoom);
                     self.webview = Some(wv);
                     self.loaded_key = None;
                 }
@@ -152,6 +155,16 @@ impl Preview {
             }
         }
         self.bounds = Some(bounds);
+    }
+
+    /// Scales the page's contents; its reports stay in CSS pixels.
+    pub fn set_zoom(&mut self, zoom: f64) {
+        if zoom != self.zoom {
+            if let Some(wv) = &self.webview {
+                let _ = wv.zoom(zoom);
+            }
+            self.zoom = zoom;
+        }
     }
 
     /// egui popups draw below the native webview; hide it while one is open.

@@ -66,11 +66,14 @@ pub fn install_fonts(ctx: &Context) {
 }
 
 /// Builds the styled layout, using the bold face where the theme asks.
+#[allow(clippy::too_many_arguments)] // plain drawing parameters
 pub fn layout_job(
     text: &str,
     segments: &[Segment],
     theme: &Theme,
     base_size: f32,
+    // Applied to theme-specified sizes (headings) as well as the base size.
+    scale: f32,
     line_spacing: f32,
     wrap_width: f32,
     bold_available: bool,
@@ -82,7 +85,7 @@ pub fn layout_job(
     for seg in segments {
         let s = &seg.style;
         let color = s.foreground.map_or(default_fg, color32);
-        let size = s.size_pt.unwrap_or(base_size);
+        let size = s.size_pt.unwrap_or(base_size) * scale;
         job.append(
             &text[seg.range.clone()],
             0.0,
@@ -313,7 +316,7 @@ mod tests {
         let (theme, _) = Theme::parse("editor\nforeground: cccccc\n\nH1\nfont-size: 24px\n");
         let text = "# Title\nbody\n";
         let segs = highlight::segments(text, &theme);
-        let job = layout_job(text, &segs, &theme, 14.0, 3.0, 500.0, true);
+        let job = layout_job(text, &segs, &theme, 14.0, 1.0, 3.0, 500.0, true);
         assert_eq!(job.text, text);
         assert!(job.sections.iter().any(|s| s.format.font_id.size == 24.0));
         // Line spacing adds to every size's line height.
@@ -325,7 +328,7 @@ mod tests {
         let (theme, _) = Theme::parse("STRONG\nfont-style: bold\n");
         let text = "a **b** c";
         let segs = highlight::segments(text, &theme);
-        let bold = |avail| layout_job(text, &segs, &theme, 14.0, 0.0, 500.0, avail);
+        let bold = |avail| layout_job(text, &segs, &theme, 14.0, 1.0, 0.0, 500.0, avail);
         let is_bold = |s: &egui::text::LayoutSection| s.format.font_id.family == bold_family();
         assert!(bold(true).sections.iter().any(is_bold));
         assert!(!bold(false).sections.iter().any(is_bold), "falls back when the face is missing");

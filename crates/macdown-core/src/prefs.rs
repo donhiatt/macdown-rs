@@ -107,6 +107,8 @@ pub struct Preferences {
     pub recent_files: Vec<PathBuf>,
     /// Open files in their own window instead of a tab (MacDown-rs addition).
     pub open_in_new_window: bool,
+    /// View > text size: multiplies editor and preview text (MacDown-rs addition).
+    pub view_text_scale: f64,
 }
 
 /// How many files "Open Recent" remembers.
@@ -180,6 +182,7 @@ impl Default for Preferences {
             create_file_for_link_target: false,
             recent_files: Vec::new(),
             open_in_new_window: false,
+            view_text_scale: 1.0,
         }
     }
 }
