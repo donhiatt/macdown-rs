@@ -33,6 +33,14 @@ const SHORTCUT_CLOSE_TAB: KeyboardShortcut = KeyboardShortcut::new(Modifiers::CO
 const SHORTCUT_NEXT_TAB: KeyboardShortcut = KeyboardShortcut::new(Modifiers::CTRL, Key::Tab);
 const SHORTCUT_PREV_TAB: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::CTRL.plus(Modifiers::SHIFT), Key::Tab);
+// Cmd+=, Cmd+- and Cmd+0 belong to MacDown's Format menu, hence Alt here.
+const SHORTCUT_TEXT_BIGGER: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Plus);
+const SHORTCUT_TEXT_SMALLER: KeyboardShortcut =
+    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::ALT), Key::Minus);
+const SHORTCUT_TEXT_NORMAL: KeyboardShortcut =
+    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::ALT), Key::Num0);
+const TEXT_SCALE_STEP: f64 = 0.1;
+const TEXT_SCALE_RANGE: (f64, f64) = (0.5, 3.0);
 const SHORTCUT_SAVE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
 const SHORTCUT_PREFS: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Comma);
 const SHORTCUT_PRINT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::P);
@@ -93,6 +101,16 @@ impl Doc {
     fn is_pristine(&self) -> bool {
         self.path.is_none() && !self.dirty
     }
+}
+
+/// Whether an open menu (or submenu) reaches into `rect`. Menus are egui
+/// foreground areas, which the native preview would otherwise draw over.
+fn menu_overlaps(ctx: &egui::Context, rect: egui::Rect) -> bool {
+    ctx.memory(|m| {
+        m.areas().visible_layer_ids().iter().any(|layer| {
+            layer.order == egui::Order::Foreground && m.area_rect(layer.id).is_some_and(|r| r.intersects(rect))
+        })
+    })
 }
 
 /// One Format-menu entry: label, command and (MacDown's) keyboard shortcut.
@@ -661,6 +679,20 @@ impl App {
         self.about_open = open;
     }
 
+    /// The View menu's text scale, kept in range even if the file was edited.
+    fn text_scale(&self) -> f64 {
+        self.prefs.view_text_scale.clamp(TEXT_SCALE_RANGE.0, TEXT_SCALE_RANGE.1)
+    }
+
+    /// Makes text `steps` steps bigger (negative: smaller); 0 is normal size.
+    fn resize_text(&mut self, steps: i32) {
+        let scale = if steps == 0 { 1.0 } else { self.text_scale() + f64::from(steps) * TEXT_SCALE_STEP };
+        // Rounded so repeated steps land back on exactly 1.0.
+        self.prefs.view_text_scale = ((scale * 10.0).round() / 10.0).clamp(TEXT_SCALE_RANGE.0, TEXT_SCALE_RANGE.1);
+        self.sent_scroll = None;
+        self.save_prefs();
+    }
+
     fn title(&self) -> String {
         title_string(&self.docs[self.active].text).unwrap_or_default()
     }
@@ -898,6 +930,19 @@ impl App {
                     }
                 }
             });
+            ui.menu_button(t.tr("View"), |ui| {
+                for (label, steps, shortcut) in [
+                    (t.tr("Make Text Bigger"), 1, SHORTCUT_TEXT_BIGGER),
+                    (t.tr("Make Text Smaller"), -1, SHORTCUT_TEXT_SMALLER),
+                    (t.tr("Normal Size"), 0, SHORTCUT_TEXT_NORMAL),
+                ] {
+                    let button = egui::Button::new(label).shortcut_text(ctx.format_shortcut(&shortcut));
+                    if ui.add(button).clicked() {
+                        self.resize_text(steps);
+                        ui.close();
+                    }
+                }
+            });
             ui.menu_button(t.tr("Editor"), |ui| {
                 let p = &mut self.prefs;
                 for (label, flag) in [
@@ -1050,6 +1095,12 @@ impl eframe::App for App {
         if ctx.input_mut(|i| i.consume_shortcut(&SHORTCUT_SAVE)) {
             self.save();
         }
+        // Must precede the Format shortcuts, which also match with Alt held.
+        for (shortcut, steps) in [(SHORTCUT_TEXT_BIGGER, 1), (SHORTCUT_TEXT_SMALLER, -1), (SHORTCUT_TEXT_NORMAL, 0)] {
+            if ctx.input_mut(|i| i.consume_shortcut(&shortcut)) {
+                self.resize_text(steps);
+            }
+        }
         for entry in command_table() {
             if let Some(sc) = &entry.shortcut
                 && ctx.input_mut(|i| i.consume_shortcut(sc))
@@ -1090,6 +1141,7 @@ impl eframe::App for App {
             editor::apply_theme_visuals(ui, &self.theme);
             let keys_changed = editor::intercept_events(&ctx, editor_id(self.docs[self.active].id), &mut self.docs[self.active].text, &self.prefs);
 
+            let text_scale = self.text_scale() as f32;
             let base_size = self.prefs.editor_base_font.size as f32;
             let line_spacing = self.prefs.editor_line_spacing as f32;
             let bold_ok = self.bold_available;
@@ -1105,7 +1157,7 @@ impl eframe::App for App {
             let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap: f32| {
                 let text = buf.as_str();
                 let segs = cache.segments(text, theme, &theme_name);
-                ui.painter().layout_job(editor::layout_job(text, segs, theme, base_size, line_spacing, wrap, bold_ok))
+                ui.painter().layout_job(editor::layout_job(text, segs, theme, base_size, text_scale, line_spacing, wrap, bold_ok))
             };
 
             let doc_id = self.docs[self.active].id;
@@ -1143,8 +1195,10 @@ impl eframe::App for App {
             self.sync_scroll(header_ys, area.content_size.y, area.inner_rect.height(), area.state.clamped_offset().y);
         });
 
+        let mut preview_rect = egui::Rect::NOTHING;
         egui::CentralPanel::default().show(ui, |ui| {
             let rect = ui.available_rect_before_wrap();
+            preview_rect = rect;
             self.preview.layout(&ctx, frame, rect);
         });
 
@@ -1160,7 +1214,9 @@ impl eframe::App for App {
         }
         self.prefs_window(&ctx);
         self.about_window(&ctx);
-        self.preview.set_visible(!ctx.any_popup_open() && !self.prefs_open && !self.about_open);
+        let covered = ctx.any_popup_open() && menu_overlaps(&ctx, preview_rect);
+        self.preview.set_visible(!covered && !self.prefs_open && !self.about_open);
+        self.preview.set_zoom(self.text_scale());
         self.preview.sync();
 
         let title = self.window_title();
@@ -1309,5 +1365,43 @@ mod tests {
         assert_eq!(app.docs.len(), 2);
         assert_eq!(app.docs[0].text, "typed");
         let _ = std::fs::remove_file(a);
+    }
+
+    #[test]
+    fn text_size_steps_clamps_and_resets() {
+        let mut app = app_with("", false, None);
+        app.resize_text(1);
+        app.resize_text(1);
+        assert_eq!(app.text_scale(), 1.2);
+        app.resize_text(-1);
+        app.resize_text(-1);
+        assert_eq!(app.text_scale(), 1.0);
+        for _ in 0..40 {
+            app.resize_text(1);
+        }
+        assert_eq!(app.text_scale(), 3.0);
+        app.resize_text(0);
+        assert_eq!(app.text_scale(), 1.0);
+    }
+
+    #[test]
+    fn only_a_menu_over_the_preview_counts_as_covering_it() {
+        let ctx = egui::Context::default();
+        let preview = egui::Rect::from_min_max(egui::pos2(400.0, 50.0), egui::pos2(800.0, 600.0));
+        let menu_at = |x: f32| {
+            // Two passes: an area's size is only known after its first.
+            for _ in 0..2 {
+                let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    egui::Area::new(Id::unique("menu"))
+                        .order(egui::Order::Foreground)
+                        .fixed_pos(egui::pos2(x, 60.0))
+                        .show(ui.ctx(), |ui| ui.allocate_space(egui::vec2(150.0, 100.0)));
+                });
+                out.textures_delta.clear(); // nothing is painted here
+            }
+            menu_overlaps(&ctx, preview)
+        };
+        assert!(!menu_at(10.0), "a menu over the editor leaves the preview shown");
+        assert!(menu_at(350.0), "a menu reaching the preview hides it");
     }
 }

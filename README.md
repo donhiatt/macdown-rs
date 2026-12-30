@@ -53,6 +53,8 @@ files from a terminal:
   become tabs in one window; reopening an open file switches to its tab.
   *File > Open in New Window* opens one in its own window, and a preference
   makes that the default. Cmd+T, Cmd+W and Ctrl+Tab work as in a browser.
+- View menu: make editor and preview text bigger (Cmd++), smaller
+  (Cmd+Option+-) or normal size (Cmd+Option+0).
 - Single instance: opening a file while the app runs hands it to that window.
 - Open Recent (last 10), and a save prompt before closing, quitting or
   closing a tab with unsaved changes.
